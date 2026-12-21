@@ -27,6 +27,7 @@ En plus de la v1.0 du projet original [Alberttrujishoo/DDR-Extreme-Omnimix-PS2](
    - Texte **`DDR オムニミックス`** en remplacement de *DanceDanceRevolution* sur le pied de page partagé (`FILEDATA id 566[18]`, icône 4 flèches d'origine conservée) sur *Select Style*, *Select Difficulty*, *Select Music* et *Select Course*.
    - Nécessite la police `/usr/share/fonts/noto-cjk/NotoSansCJK-Black.ttc` (ignoré proprement si absente).
 5. **Nom d'ISO par défaut** : `./DDR_EXTREME_OMNIMIX.iso`.
+6. **Tri par difficulté à la volée (`SORT FEET`)** : recycle le mode de tri 4 (`BEST`, `0x16B588`, inutilisé sans sauvegarde) pour trier les 189 chansons par **difficulté (1–10 pieds)** selon `Heavy SP` (repli automatique sur `Challenge SP` pour les 19 titres `*3` de MAX2), remplace l'étiquette `PLAYER'S BEST` dans `FILEDATA id 570[34]` par **`SORT FEET`**, et conserve les vraies notes `Beginner`.
 
 ## Prérequis
 

@@ -998,6 +998,60 @@ def build_omnimix_bg_stream(base):
     return STREAM_OFF, avail, comp
 
 
+def build_omnimix_sort_sheet_stream(base):
+    """Replace 'PLAYER'S / BEST' in the Select Music sort sheet (FILEDATA id 570,
+    stream 34, 0xB86E6..0xBCC3E, 320x240 8bpp LZ TCB) with 'SORT / FEET'."""
+    from PIL import Image, ImageDraw, ImageFont
+    import numpy as np
+    from ddromnimix.tcb import tcb_to_rgba, _palette_filter
+    font_path = "/usr/share/fonts/noto-cjk/NotoSansCJK-Black.ttc"
+    if not Path(font_path).is_file():
+        return None
+    STREAM_OFF, NEXT_OFF = 0xB86E6, 0xBCC3E
+    avail = NEXT_OFF - STREAM_OFF
+    raw = base.read_entry(570)
+    orig_tcb = lz_decode(raw, pos=STREAM_OFF, end=NEXT_OFF)
+    assert orig_tcb[:4] == b"TCB\0", orig_tcb[:8]
+    w, h, rgba = tcb_to_rgba(orig_tcb)
+    assert (w, h) == (320, 240), (w, h)
+
+    orig = Image.frombytes("RGBA", (w, h), rgba)
+    arr = np.array(orig)
+    cream_rgb = tuple(int(c) for c in np.median(arr[175:178, 34:78, :3], axis=(0, 1)))
+    new_img = orig.copy()
+    d = ImageDraw.Draw(new_img)
+    d.rectangle([32, 175, 89, 205], fill=cream_rgb + (255,))
+    f_top = ImageFont.truetype(font_path, 10, index=0)
+    f_bot = ImageFont.truetype(font_path, 13, index=0)
+    for txt, font, cy in [("SORT", f_top, 182), ("FEET", f_bot, 195)]:
+        bb = d.textbbox((0, 0), txt, font=font)
+        tx = 60 - (bb[0] + bb[2]) // 2
+        ty = cy - (bb[1] + bb[3]) // 2
+        d.text((tx, ty), txt, font=font, fill=(12, 12, 12, 255))
+
+    out_arr = np.array(new_img)
+    trans = out_arr[:, :, 3] <= 127
+    rgb_work = out_arr[:, :, :3].copy()
+    rgb_work[trans] = (255, 0, 255)
+    q = Image.fromarray(rgb_work, "RGB").quantize(
+        colors=255, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE
+    )
+    idx = np.array(q, dtype=np.uint8)
+    idx = np.where(trans, 0, idx + 1).astype(np.uint8)
+    pal = q.getpalette()[:255 * 3]
+    logical = [0]
+    for i in range(255):
+        R, G, B = pal[i * 3:i * 3 + 3]
+        logical.append((0x80 << 24) | (B << 16) | (G << 8) | R)
+    stored = _palette_filter(logical, 256)
+    extra = orig_tcb[0x50 + w * h:0x50 + w * h + 0x10]
+    new_tcb = bytes(orig_tcb[:0x50]) + idx.tobytes() + bytes(extra) + struct.pack("<256I", *stored)
+    assert len(new_tcb) == len(orig_tcb)
+    comp = lz_compress(new_tcb)
+    assert len(comp) <= avail, (len(comp), avail)
+    return STREAM_OFF, avail, comp
+
+
 def main():
     t0 = time.time()
     dry = json.loads(DRY_RUN.read_text(encoding="utf-8"))
@@ -1125,9 +1179,10 @@ def main():
 
     def words_from_ratings(v):
         s = v.get("single", {}); d = v.get("double", {})
+        beg = nib(s.get("beginner")) or 1
         w0 = (nib(s.get("light")) | (nib(s.get("standard")) << 4) |
               (nib(s.get("heavy")) << 8) | (nib(s.get("challenge")) << 12) |
-              (0x1 << 16))
+              (beg << 16))
         w1 = (nib(d.get("light")) | (nib(d.get("standard")) << 4) |
               (nib(d.get("heavy")) << 8) | (nib(d.get("challenge")) << 12))
         return w0, w1
@@ -1387,7 +1442,8 @@ def main():
         if key == "SLPM_652.77":
             w0 = struct.unpack_from("<I", r, 0x24)[0]
             w1 = struct.unpack_from("<I", r, 0x28)[0]
-            rec[0x24:0x28] = struct.pack("<I", (w0 & 0xFFFF) | 0x10000)
+            beg = ((w0 >> 16) & 0xF) or 1
+            rec[0x24:0x28] = struct.pack("<I", (w0 & 0xFFFF) | (beg << 16))
             rec[0x28:0x2C] = struct.pack("<I", w1 & 0xFFFF)
             # radar MAX2: 5 grupos de 16 bytes [v1,v2,v3,0,w1,w2,w3,0]
             # EXTREME: 5 grupos de 18 bytes + 2 ceros al final.
@@ -2488,6 +2544,25 @@ def main():
         struct.pack_into("<I", elf, o, new)
     print("menu principal limpiado: GAME/TRAINING/EDIT/OPTIONS/ENDLESS (ocultos DIET/LESSON/RECORDS/INFO/CREDITS)")
 
+    # 11e) reciclar modo de ordenacion 4 (BEST, 0x16B588) en orden por dificultad
+    #      (pies 1..10 ascendente): usa Heavy SP (bits 8..11 de META+0x24) y
+    #      cae a Challenge SP (bits 12..15) si Heavy==0 (19 temas *3 de MAX2).
+    sort_feet_patch = [
+        (0x16B588, 0x0220202D, 0x94440024),  # lhu a0, 0x24(v0)
+        (0x16B58C, 0x0C05FE14, 0x00041A02),  # srl v1, a0, 8
+        (0x16B590, 0x24050004, 0x3063000F),  # andi v1, v1, 0xf
+        (0x16B594, 0xAE620000, 0x00042302),  # srl a0, a0, 12
+        (0x16B598, 0x24020001, 0x0083180A),  # movz v1, a0, v1
+        (0x16B59C, 0x100000E8, 0x10000005),  # b 0x16b5b4 (reusa epilogo BPM)
+        (0x16B5A0, 0xAE420000, 0x00000000),  # nop
+    ]
+    for va, old, new in sort_feet_patch:
+        o = va_to_off(va)
+        cur = struct.unpack_from("<I", elf, o)[0]
+        assert cur == old, (hex(va), hex(cur), hex(old))
+        struct.pack_into("<I", elf, o, new)
+    print("ordenacion modo 4 (BEST) -> SORT FEET (Heavy SP, fallback Challenge)")
+
     # 14e) desbloqueo por defecto: se marcan los 44 ids en el bitset de SaveData
     #      (0x2CB450/0x2CB454 = FFFFFFFF/0000FFFF) y en su copia shadow
     #      (0x2C25F0/0x2C25F4), porque 0x1B1C00 restaura save desde shadow.
@@ -2650,6 +2725,14 @@ def main():
             f.seek(fd_lba * SECTOR + b_ent.offset + b_off)
             f.write(b_comp + b"\0" * (b_avail - len(b_comp)))
             print(f"fondo DDR オムニミックス escrito: {len(b_comp)}/{b_avail} B")
+        # etiqueta SORT FEET en lugar de PLAYER'S BEST (pack 570[34])
+        sort_sheet = build_omnimix_sort_sheet_stream(base)
+        if sort_sheet:
+            s_off, s_avail, s_comp = sort_sheet
+            s_ent = base.entry_by_id(570)
+            f.seek(fd_lba * SECTOR + s_ent.offset + s_off)
+            f.write(s_comp + b"\0" * (s_avail - len(s_comp)))
+            print(f"etiqueta SORT FEET escrita: {len(s_comp)}/{s_avail} B")
         # videos FrameInfo nuevos (desde FILEDATA de MAX2)
         info_m2 = donor_iso_lba["SLPM_652.77"]
         for vid, src_ent, dst_off, sz in video_copy_jobs:
