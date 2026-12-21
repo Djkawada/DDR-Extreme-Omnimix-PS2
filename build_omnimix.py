@@ -869,6 +869,128 @@ def build_arcade_ready_stream(base, png_dir: Path):
     return STREAM_OFF, avail, comp
 
 
+def build_omnimix_title_stream(base):
+    """Replace the DDR EXTREME title/menu logo (FILEDATA id 569, stream 8,
+    0x497B7..0x74DDB, 640x448 8bpp LZ TCB) with a custom 'オムニミックス' badge."""
+    from PIL import Image, ImageDraw, ImageFont, ImageFilter
+    import numpy as np
+    from ddromnimix.tcb import tcb_to_rgba, _palette_filter
+    font_path = "/usr/share/fonts/noto-cjk/NotoSansCJK-Black.ttc"
+    if not Path(font_path).is_file():
+        return None
+    STREAM_OFF, NEXT_OFF = 0x497B7, 0x74DDB
+    avail = NEXT_OFF - STREAM_OFF
+    raw = base.read_entry(569)
+    orig_tcb = lz_decode(raw, pos=STREAM_OFF, end=NEXT_OFF)
+    assert orig_tcb[:4] == b"TCB\0", orig_tcb[:8]
+    w, h, rgba = tcb_to_rgba(orig_tcb)
+    assert (w, h) == (640, 448), (w, h)
+    orig = Image.frombytes("RGBA", (w, h), rgba)
+
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    font_ja = ImageFont.truetype(font_path, 36, index=0)
+    text = "オムニミックス"
+    tmp = ImageDraw.Draw(overlay)
+    bbox = tmp.textbbox((0, 0), text, font=font_ja, stroke_width=4)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    cx, cy = 320, 62
+    pad_x, pad_y, skew = 22, 6, 16
+    bx0, by0 = cx - tw // 2 - pad_x, cy - th // 2 - pad_y
+    bx1, by1 = cx + tw // 2 + pad_x, cy + th // 2 + pad_y
+    poly_outer = [(bx0 + skew, by0), (bx1 + skew, by0), (bx1 - skew, by1), (bx0 - skew, by1)]
+    poly_inner = [(bx0 + skew + 4, by0 + 4), (bx1 + skew - 4, by0 + 4),
+                  (bx1 - skew - 4, by1 - 4), (bx0 - skew + 4, by1 - 4)]
+
+    glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(glow).polygon(poly_outer, fill=(80, 255, 40, 200))
+    glow = glow.filter(ImageFilter.GaussianBlur(6))
+    overlay = Image.alpha_composite(overlay, glow)
+
+    d = ImageDraw.Draw(overlay)
+    d.polygon(poly_outer, fill=(195, 255, 30, 255))
+    d.polygon(poly_inner, fill=(6, 26, 12, 245))
+    tx = cx - (bbox[0] + bbox[2]) // 2
+    ty = cy - (bbox[1] + bbox[3]) // 2
+    d.text((tx, ty), text, font=font_ja, fill=(0, 0, 0, 255), stroke_width=5, stroke_fill=(0, 0, 0, 255))
+
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).text((tx, ty), text, font=font_ja, fill=255)
+    grad = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ga = np.array(grad)
+    for y in range(max(0, by0), min(h, by1 + 1)):
+        t = max(0.0, min(1.0, (y - (cy - th // 2)) / max(1, th)))
+        ga[y, :, 0] = int(255 * (1 - t) + 170 * t)
+        ga[y, :, 1] = 255
+        ga[y, :, 2] = int(120 * (1 - t) + 30 * t)
+        ga[y, :, 3] = 255
+    overlay.paste(Image.fromarray(ga, "RGBA"), (0, 0), mask)
+
+    comp_img = Image.alpha_composite(orig, overlay)
+    q = comp_img.convert("RGB").quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    idx = np.array(q, dtype=np.uint8)
+    pal_rgb = q.getpalette()[:256 * 3]
+    logical = [(0x80 << 24) | (pal_rgb[i * 3 + 2] << 16) | (pal_rgb[i * 3 + 1] << 8) | pal_rgb[i * 3]
+               for i in range(256)]
+    stored = _palette_filter(logical, 256)
+    extra = orig_tcb[0x50 + w * h:0x50 + w * h + 0x10]
+    new_tcb = bytes(orig_tcb[:0x50]) + idx.tobytes() + bytes(extra) + struct.pack("<256I", *stored)
+    assert len(new_tcb) == len(orig_tcb)
+    comp = lz_compress(new_tcb)
+    assert len(comp) <= avail, (len(comp), avail)
+    return STREAM_OFF, avail, comp
+
+
+def build_omnimix_bg_stream(base):
+    """Replace 'DanceDanceRevolution' in the shared menu/song-select background
+    (FILEDATA id 566, stream 18, 0x1082F..0x1637C, 640x448 4bpp LZ TCB) with
+    'DDR オムニミックス', keeping the original 4-arrow clover icon and palette."""
+    from PIL import Image, ImageDraw, ImageFont
+    import numpy as np
+    from ddromnimix.tcb import tcb_to_rgba
+    font_path = "/usr/share/fonts/noto-cjk/NotoSansCJK-Black.ttc"
+    if not Path(font_path).is_file():
+        return None
+    STREAM_OFF, NEXT_OFF = 0x1082F, 0x1637C
+    avail = NEXT_OFF - STREAM_OFF
+    raw = base.read_entry(566)
+    orig_tcb = lz_decode(raw, pos=STREAM_OFF, end=NEXT_OFF)
+    assert orig_tcb[:4] == b"TCB\0", orig_tcb[:8]
+    w, h, _ = tcb_to_rgba(orig_tcb)
+    assert (w, h) == (640, 448), (w, h)
+
+    packed = np.frombuffer(orig_tcb[0x50:0x50 + (w * h // 2)], dtype=np.uint8)
+    idx = np.empty(w * h, dtype=np.uint8)
+    idx[0::2] = packed & 0x0F
+    idx[1::2] = (packed >> 4) & 0x0F
+    idx2d = idx.reshape(h, w).copy()
+
+    bg_idx, fg_idx = 0, 10
+    # Flatten dark bottom bar for clean visuals + tighter LZ, preserving clover
+    idx2d[410:427, 0:420] = bg_idx
+    idx2d[410:427, 444:640] = bg_idx
+    clover = idx2d[410:427, 420:444]
+    clover[clover == 1] = bg_idx
+    clover[clover == 3] = bg_idx
+
+    mask = Image.new("L", (w, h), 0)
+    d = ImageDraw.Draw(mask)
+    font_ja = ImageFont.truetype(font_path, 14, index=0)
+    text = "DDR オムニミックス"
+    bbox = d.textbbox((0, 0), text, font=font_ja)
+    ty = 418 - (bbox[1] + bbox[3]) // 2
+    d.text((448, ty), text, font=font_ja, fill=255)
+    m = np.array(mask)
+    idx2d[410:427, 444:638][m[410:427, 444:638] > 110] = fg_idx
+
+    flat = idx2d.reshape(-1)
+    repacked = (flat[0::2] & 0x0F) | ((flat[1::2] & 0x0F) << 4)
+    new_tcb = bytes(orig_tcb[:0x50]) + repacked.tobytes() + bytes(orig_tcb[0x50 + (w * h // 2):])
+    assert len(new_tcb) == len(orig_tcb)
+    comp = lz_compress(new_tcb)
+    assert len(comp) <= avail, (len(comp), avail)
+    return STREAM_OFF, avail, comp
+
+
 def main():
     t0 = time.time()
     dry = json.loads(DRY_RUN.read_text(encoding="utf-8"))
@@ -2313,6 +2435,52 @@ def main():
     struct.pack_into("<I", elf, o_mc_boot, 0x1000000C)
     print("boot memory card dialog desactivado: 0x1BDC7C -> b 0x1bdcb0 (estado 13)")
 
+    # 11d) menu principal limpio: ocultar DIET(1), LESSON(2), RECORDS(6),
+    #      INFORMATION(7), CREDITS(9). Mantiene GAME(0), TRAINING(3), EDIT(4),
+    #      OPTIONS(5) y ENDLESS(8 si desbloqueado). Mascaras: 0x0039 / 0x0139.
+    menu_patches = [
+        # Centrado vertical en 0x18f8c0 (5 items: v1=35, 4 items: v1=50)
+        (0x18F910, 0x30640200, 0x10000005),
+        (0x18F914, 0x2402FFE7, 0x24030023),
+        (0x18F924, 0x2403FFF6, 0x24030032),
+        # Filtro de dibujo en 0x18f8c0
+        (0x18F9E0, 0x16840009, 0xA0650000),
+        (0x18F9E4, 0xA0650000, 0x3C01002D),
+        (0x18F9E8, 0x3C01002D, 0x8C23B454),
+        (0x18F9EC, 0x8C23B454, 0x30630400),
+        (0x18F9F0, 0x30630400, 0x24040039),
+        (0x18F9F4, 0x10600010, 0x24070139),
+        (0x18F9F8, 0x00000000, 0x00E3200B),
+        (0x18F9FC, 0x1000000E, 0x02842006),
+        (0x18FA00, 0x24070001, 0x30870001),
+        (0x18FA04, 0x00000000, 0x1000000C),
+        (0x18FA08, 0x24030009, 0x00000000),
+        # Filtro de navegacion ARRIBA en 0x18fe20
+        (0x18FF68, 0x14450005, 0x24010039),
+        (0x18FF6C, 0x0000502D, 0x240A0139),
+        (0x18FF70, 0x1100000B, 0x0148080B),
+        (0x18FF74, 0x00000000, 0x00410806),
+        (0x18FF78, 0x10000009, 0x302A0001),
+        (0x18FF7C, 0x240A0001, 0x10000008),
+        (0x18FF80, 0x14440005, 0x00000000),
+        # Filtro de navegacion ABAJO en 0x18fe20
+        (0x190038, 0x14450005, 0x24010039),
+        (0x19003C, 0x0000502D, 0x240A0139),
+        (0x190040, 0x1100000B, 0x0148080B),
+        (0x190044, 0x00000000, 0x00410806),
+        (0x190048, 0x10000009, 0x302A0001),
+        (0x19004C, 0x240A0001, 0x10000008),
+        (0x190050, 0x14440005, 0x00000000),
+        # Ocultar iconos NEW! parpadeantes en el menu principal (jal 0x18f250)
+        (0x18FDE4, 0x0C063C94, 0x00000000),
+    ]
+    for va, old, new in menu_patches:
+        o = va_to_off(va)
+        cur = struct.unpack_from("<I", elf, o)[0]
+        assert cur == old, (hex(va), hex(cur), hex(old))
+        struct.pack_into("<I", elf, o, new)
+    print("menu principal limpiado: GAME/TRAINING/EDIT/OPTIONS/ENDLESS (ocultos DIET/LESSON/RECORDS/INFO/CREDITS)")
+
     # 14e) desbloqueo por defecto: se marcan los 44 ids en el bitset de SaveData
     #      (0x2CB450/0x2CB454 = FFFFFFFF/0000FFFF) y en su copia shadow
     #      (0x2C25F0/0x2C25F4), porque 0x1B1C00 restaura save desde shadow.
@@ -2459,6 +2627,22 @@ def main():
         if sheet:
             f.seek(fd_lba * SECTOR + sheet_ent.offset + sheet_off)
             f.write(sheet_comp + b"\0" * (sheet_avail - len(sheet_comp)))
+        # logo titulo/menu DDR EXTREME オムニミックス (pack 569[8], mismo offset/tamano)
+        omni_title = build_omnimix_title_stream(base)
+        if omni_title:
+            t_off, t_avail, t_comp = omni_title
+            t_ent = base.entry_by_id(569)
+            f.seek(fd_lba * SECTOR + t_ent.offset + t_off)
+            f.write(t_comp + b"\0" * (t_avail - len(t_comp)))
+            print(f"logo DDR EXTREME オムニミックス escrito: {len(t_comp)}/{t_avail} B")
+        # fondo compartido Select Style/Difficulty/Music/Course (pack 566[18])
+        omni_bg = build_omnimix_bg_stream(base)
+        if omni_bg:
+            b_off, b_avail, b_comp = omni_bg
+            b_ent = base.entry_by_id(566)
+            f.seek(fd_lba * SECTOR + b_ent.offset + b_off)
+            f.write(b_comp + b"\0" * (b_avail - len(b_comp)))
+            print(f"fondo DDR オムニミックス escrito: {len(b_comp)}/{b_avail} B")
         # videos FrameInfo nuevos (desde FILEDATA de MAX2)
         info_m2 = donor_iso_lba["SLPM_652.77"]
         for vid, src_ent, dst_off, sz in video_copy_jobs:
@@ -2720,7 +2904,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Ejemplo:\n"
             "  python build_omnimix.py --extreme \"SLPM_653.58.DDR EXTREME JP.iso\" \\\n"
             "      --max \"SLPM_621.54.DDRMAX JP.iso\" --max2 \"SLPM_652.77.DDRMAX2 JP.iso\" \\\n"
-            "      -o \"DDR_EXTREME_189.iso\"\n\n"
+            "      -o \"DDR_EXTREME_OMNIMIX.iso\"\n\n"
             "Si omites rutas, se buscan automaticamente en la carpeta del programa, "
             "en ./iso y en el directorio actual; si no aparecen, se piden por consola."
         ),
@@ -2729,8 +2913,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--extreme", metavar="ISO", help="ISO de DDR EXTREME JP (SLPM_653.58, 111 canciones)")
     ap.add_argument("--max", metavar="ISO", help="ISO de DDRMAX JP (SLPM_621.54, 44 canciones)")
     ap.add_argument("--max2", metavar="ISO", help="ISO de DDRMAX2 JP (SLPM_652.77, 74 canciones)")
-    ap.add_argument("-o", "--output", default="DDR_EXTREME_189.iso",
-                    help="ruta de la ISO de salida (por defecto: ./DDR_EXTREME_189.iso)")
+    ap.add_argument("-o", "--output", default="DDR_EXTREME_OMNIMIX.iso",
+                    help="ruta de la ISO de salida (por defecto: ./DDR_EXTREME_OMNIMIX.iso)")
     ap.add_argument("--elf-only", action="store_true",
                     help="solo genera el ELF parcheado (depuracion; salida .elf)")
     ap.add_argument("--arcade-dir", metavar="DIR", default=None,

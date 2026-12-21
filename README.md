@@ -1,5 +1,15 @@
 # DDR EXTREME OMNIMIX 1.0 FOR PS2
 
+> **Fork edition (`Djkawada/DDR-Extreme-Omnimix-PS2` — DDR EXTREME オムニミックス)**
+>
+> Improvements included in this fork on top of upstream v1.0:
+> - **Critical bug fix — `TCB_BLK_A/B` clear loop tail overflow (`0x11C940`, `0x11C9E8`)**: patches `slti` from `0x200` to `0x1FC` (`TCB_SLOT_CAP - 4`) so the 4-word unrolled tail no longer wipes `TCB_BLK_B`'s header (`0x3F1010..0x3F101F`).
+> - **Boot Memory Card dialog bypass (`0x1BDC7C`)**: forces `beqz a0, 0x1bdcb0` to unconditional `b 0x1bdcb0` (state 13), skipping the empty cyan dialog completely when booting with no memory card or an unformatted card.
+> - **Cleaner arcade main menu**: hides `DIET MODE`, `LESSON MODE`, `RECORDS`, `INFORMATION`, and `CREDITS` (keeps `GAME MODE`, `TRAINING MODE`, `EDIT MODE`, `OPTIONS`, and `ENDLESS MODE`), re-centers the visible entries vertically, updates Up/Down navigation loops, and removes the stray blinking `NEW!` badges (`0x18FDE4: nop`).
+> - **Japanese *Omnimix* branding (generated dynamically, no copyrighted assets in repo)**: composites a **`オムニミックス`** emblem at the top center of the title/main-menu logo (`FILEDATA id 569[8]`) and replaces `DanceDanceRevolution` with **`DDR オムニミックス`** in the shared bottom-right submenu footer (`FILEDATA id 566[18]`, keeping the original 4-arrow clover icon). Requires `NotoSansCJK-Black.ttc` (`/usr/share/fonts/noto-cjk/NotoSansCJK-Black.ttc`); skipped gracefully if absent.
+> - **Renamed default output ISO**: `./DDR_EXTREME_OMNIMIX.iso`.
+> - Tested on PCSX2 v2.9.249 (Linux, Japanese BIOS `SCPH-70000`, Vulkan & Software renderers, no memory card, no `.pnach`).
+
 [English](https://github.com/Alberttrujishoo/DDR-Extreme-Omnimix-PS2/edit/main/README.md)
 [Spanish](https://github.com/Alberttrujishoo/DDR-Extreme-Omnimix-PS2/edit/main/README_es.md)
 
@@ -51,7 +61,7 @@ python -m pip install -r requirements.txt
 2. Run `crear_iso.bat`.
 3. If it doesn't find them automatically, type the path of each ISO when
    prompted.
-4. When finished you will have `DDR_EXTREME_189.iso` in this folder.
+4. When finished you will have `DDR_EXTREME_OMNIMIX.iso` in this folder.
 
 ### Option B: command line
 
@@ -60,7 +70,7 @@ python build_omnimix.py ^
   --extreme "SLPM_653.58.DDR EXTREME JP.iso" ^
   --max "SLPM_621.54.DDRMAX JP.iso" ^
   --max2 "SLPM_652.77.DDRMAX2 JP.iso" ^
-  -o "out\DDR_EXTREME_189.iso"
+  -o "out\DDR_EXTREME_OMNIMIX.iso"
 ```
 
 On Linux/macOS:
@@ -70,7 +80,7 @@ python3 build_omnimix.py \
   --extreme "SLPM_653.58.DDR EXTREME JP.iso" \
   --max "SLPM_621.54.DDRMAX JP.iso" \
   --max2 "SLPM_652.77.DDRMAX2 JP.iso" \
-  -o "out/DDR_EXTREME_189.iso"
+  -o "out/DDR_EXTREME_OMNIMIX.iso"
 ```
 
 If you omit `--extreme`, `--max`, or `--max2`, the application automatically searches for
@@ -91,7 +101,7 @@ successfully.
 | `--extreme ISO` | DDR EXTREME JP ISO (`SLPM_653.58`, 111 songs) |
 | `--max ISO` | DDRMAX JP ISO (`SLPM_621.54`, 44 songs) |
 | `--max2 ISO` | DDRMAX2 JP ISO (`SLPM_652.77`, 74 songs) |
-| `-o`, `--output PATH` | Output ISO (default `./DDR_EXTREME_189.iso`) |
+| `-o`, `--output PATH` | Output ISO (default `./DDR_EXTREME_OMNIMIX.iso`) |
 | `--elf-only` | Only generates the patched ELF (debugging) |
 | `--arcade-dir DIR` | Optional folder with the 4 arcade sheet PNGs |
 | `--debug` | Shows the full traceback if an error occurs |
