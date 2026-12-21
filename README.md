@@ -12,7 +12,19 @@ Self-contained builder that generates **`DDR_EXTREME_OMNIMIX.iso`** (**189 playa
 - `SLPM_621.54` — DDRMAX JP (34 added songs)
 - `SLPM_652.77` — DDRMAX2 JP (44 added songs)
 
-## What this fork improves
+## Select Music — Sort Filters & Controls
+
+![Sort filters cycle: DEFAULT, ABC, BPM, SORT FEET](assets/sort_filters.png)
+
+Cycle through all 4 sort modes on the fly with **Start (hold)** or **Cross (`X`)** — **no empty folders, no broken popup, and no interrupted preview audio**:
+
+- **Permanent active-filter badge** rendered in the *Select Music* top bar (`x=77, y=-202`, centered between `// Select Music` and `++ / 99`) so you always see whether `ABC`, `BPM`, or `SORT FEET` is active.
+- **`SORT FEET` (1–10 difficulty)** replaces the unused `PLAYER'S BEST` mode (`0x16B588`) and label (`FILEDATA id 570[34]`), sorting all 189 songs by **Heavy SP** with automatic fallback to **Challenge SP** for the 19 Challenge-only MAX2 (`*3`) tracks, while preserving real `Beginner` ratings.
+- **Cross (`X`) remapped to the sort cycle** (`0x15AE6C`, `0x15AE98`) with the preview-audio mute disabled (`0x15BFE0`) so pressing `X` cycles filters smoothly without cutting the music.
+- **No more empty `SERIES` folders** (mode 8 removed from the cycle: `DEFAULT → ABC → BPM → SORT FEET`).
+- **No more empty `FOLDER SELECT` / `LibraryData` / `- NO DATA. -` popup** (`0x15D988`, `0x15D684`, `0x15C130/0x15C134`).
+
+## All improvements in this fork
 
 1. **Critical fix — `TCB_BLK_A/B` clear loop tail overflow (`0x11C940`, `0x11C9E8`)**  
    Patches the loop limits from `0x200` to `0x1FC` (`TCB_SLOT_CAP - 4`) so the 4-word unrolled tail no longer wipes `TCB_BLK_B`'s header (`0x3F1010..0x3F101F`).
@@ -27,11 +39,8 @@ Self-contained builder that generates **`DDR_EXTREME_OMNIMIX.iso`** (**189 playa
    - Replaces *DanceDanceRevolution* with **`DDR オムニミックス`** in the shared bottom-right footer (`FILEDATA id 566[18]`, keeping the original 4-arrow icon) across *Select Style*, *Select Difficulty*, *Select Music*, and *Select Course*.
 5. **Default output ISO name**  
    Renamed from `DDR_EXTREME_189.iso` to **`DDR_EXTREME_OMNIMIX.iso`**.
-6. **Difficulty sort (`SORT FEET`), clean filters & permanent sort badge**  
-   - Recycles sort mode 4 (`BEST`, `0x16B588`, unused with savedata disabled) to sort all 189 songs by **difficulty (1–10 feet)** using Heavy SP with automatic fallback to Challenge SP for the 19 Challenge-only MAX2 (`*3`) tracks, replaces the `PLAYER'S BEST` label in `FILEDATA id 570[34]` with **`SORT FEET`**, removes `SORT SERIES` (mode 8) from the sort cycle (`DEFAULT → ABC → BPM → SORT FEET` — no empty folders), and preserves real `Beginner` ratings.
-   - Displays a **permanent discreet sort mode badge** in the *Select Music* header (`x=77, y=-202`, centered between `// Select Music` and `++ / 99`, code cave `0x1695B8` hooked at `0x15FFA0`) showing the active filter (`SORT FEET` / `ABC` / `BPM`) using the native `570[34]` sprite table.
-   - Disables the empty `FOLDER SELECT` / `LibraryData` / `- NO DATA. -` popup in *Select Music* (`0x15D988`, `0x15D684`, `0x15C130/0x15C134`).
-   - Redirects **Cross (`X`, `0x0040`)** to cycle sort filters just like `Start`, without cutting preview audio (`0x15AE6C`, `0x15AE98`, `0x15BFE0`).
+6. **Difficulty sort (`SORT FEET`), clean filters & permanent sort badge** *(detailed above)*  
+   Code cave `0x1695B8` hooked at `0x15FFA0` using native sprite table `570[34]` slot `0x3B`.
 
 ## Requirements
 
