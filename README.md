@@ -10,8 +10,7 @@
 > - **Renamed default output ISO**: `./DDR_EXTREME_OMNIMIX.iso`.
 > - Tested on PCSX2 v2.9.249 (Linux, Japanese BIOS `SCPH-70000`, Vulkan & Software renderers, no memory card, no `.pnach`).
 
-[English](https://github.com/Alberttrujishoo/DDR-Extreme-Omnimix-PS2/edit/main/README.md)
-[Spanish](https://github.com/Alberttrujishoo/DDR-Extreme-Omnimix-PS2/edit/main/README_es.md)
+[English](README.md) | [Français](README_fr.md)
 
 If you want to donate, you can buy me a coffee here [https://ko-fi.com/alberttrujishoo](https://ko-fi.com/alberttrujishoo)
 
