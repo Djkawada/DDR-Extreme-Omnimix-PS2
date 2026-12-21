@@ -1,5 +1,7 @@
 # DDR EXTREME オムニミックス — Édition PS2 (Fork Djkawada)
 
+![オムニミックス](assets/omnimix_badge.png)
+
 [English](README.md) | [Français](README_fr.md)
 
 Pour soutenir ce fork, vous pouvez m'offrir un café ici : [https://buymeacoffee.com/pierrejapq](https://buymeacoffee.com/pierrejapq) *(projet original par Alberttrujishoo : [ko-fi.com/alberttrujishoo](https://ko-fi.com/alberttrujishoo))*

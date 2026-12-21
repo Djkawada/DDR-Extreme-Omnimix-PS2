@@ -871,12 +871,15 @@ def build_arcade_ready_stream(base, png_dir: Path):
 
 def build_omnimix_title_stream(base):
     """Replace the DDR EXTREME title/menu logo (FILEDATA id 569, stream 8,
-    0x497B7..0x74DDB, 640x448 8bpp LZ TCB) with a custom 'オムニミックス' badge."""
+    0x497B7..0x74DDB, 640x448 8bpp LZ TCB) with the custom 'オムニミックス' badge.
+    Uses assets/omnimix_badge.png when present (cross-platform), or generates it
+    dynamically with NotoSansCJK-Black.ttc as a fallback."""
     from PIL import Image, ImageDraw, ImageFont, ImageFilter
     import numpy as np
     from ddromnimix.tcb import tcb_to_rgba, _palette_filter
+    badge_path = APP_DIR / "assets" / "omnimix_badge.png"
     font_path = "/usr/share/fonts/noto-cjk/NotoSansCJK-Black.ttc"
-    if not Path(font_path).is_file():
+    if not badge_path.is_file() and not Path(font_path).is_file():
         return None
     STREAM_OFF, NEXT_OFF = 0x497B7, 0x74DDB
     avail = NEXT_OFF - STREAM_OFF
@@ -888,42 +891,46 @@ def build_omnimix_title_stream(base):
     orig = Image.frombytes("RGBA", (w, h), rgba)
 
     overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    font_ja = ImageFont.truetype(font_path, 36, index=0)
-    text = "オムニミックス"
-    tmp = ImageDraw.Draw(overlay)
-    bbox = tmp.textbbox((0, 0), text, font=font_ja, stroke_width=4)
-    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
     cx, cy = 320, 62
-    pad_x, pad_y, skew = 22, 6, 16
-    bx0, by0 = cx - tw // 2 - pad_x, cy - th // 2 - pad_y
-    bx1, by1 = cx + tw // 2 + pad_x, cy + th // 2 + pad_y
-    poly_outer = [(bx0 + skew, by0), (bx1 + skew, by0), (bx1 - skew, by1), (bx0 - skew, by1)]
-    poly_inner = [(bx0 + skew + 4, by0 + 4), (bx1 + skew - 4, by0 + 4),
-                  (bx1 - skew - 4, by1 - 4), (bx0 - skew + 4, by1 - 4)]
+    if badge_path.is_file():
+        badge = Image.open(badge_path).convert("RGBA")
+        overlay.paste(badge, (cx - badge.width // 2, cy - badge.height // 2), badge)
+    else:
+        font_ja = ImageFont.truetype(font_path, 36, index=0)
+        text = "オムニミックス"
+        tmp = ImageDraw.Draw(overlay)
+        bbox = tmp.textbbox((0, 0), text, font=font_ja, stroke_width=4)
+        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        pad_x, pad_y, skew = 22, 6, 16
+        bx0, by0 = cx - tw // 2 - pad_x, cy - th // 2 - pad_y
+        bx1, by1 = cx + tw // 2 + pad_x, cy + th // 2 + pad_y
+        poly_outer = [(bx0 + skew, by0), (bx1 + skew, by0), (bx1 - skew, by1), (bx0 - skew, by1)]
+        poly_inner = [(bx0 + skew + 4, by0 + 4), (bx1 + skew - 4, by0 + 4),
+                      (bx1 - skew - 4, by1 - 4), (bx0 - skew + 4, by1 - 4)]
 
-    glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    ImageDraw.Draw(glow).polygon(poly_outer, fill=(80, 255, 40, 200))
-    glow = glow.filter(ImageFilter.GaussianBlur(6))
-    overlay = Image.alpha_composite(overlay, glow)
+        glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        ImageDraw.Draw(glow).polygon(poly_outer, fill=(80, 255, 40, 200))
+        glow = glow.filter(ImageFilter.GaussianBlur(6))
+        overlay = Image.alpha_composite(overlay, glow)
 
-    d = ImageDraw.Draw(overlay)
-    d.polygon(poly_outer, fill=(195, 255, 30, 255))
-    d.polygon(poly_inner, fill=(6, 26, 12, 245))
-    tx = cx - (bbox[0] + bbox[2]) // 2
-    ty = cy - (bbox[1] + bbox[3]) // 2
-    d.text((tx, ty), text, font=font_ja, fill=(0, 0, 0, 255), stroke_width=5, stroke_fill=(0, 0, 0, 255))
+        d = ImageDraw.Draw(overlay)
+        d.polygon(poly_outer, fill=(195, 255, 30, 255))
+        d.polygon(poly_inner, fill=(6, 26, 12, 245))
+        tx = cx - (bbox[0] + bbox[2]) // 2
+        ty = cy - (bbox[1] + bbox[3]) // 2
+        d.text((tx, ty), text, font=font_ja, fill=(0, 0, 0, 255), stroke_width=5, stroke_fill=(0, 0, 0, 255))
 
-    mask = Image.new("L", (w, h), 0)
-    ImageDraw.Draw(mask).text((tx, ty), text, font=font_ja, fill=255)
-    grad = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    ga = np.array(grad)
-    for y in range(max(0, by0), min(h, by1 + 1)):
-        t = max(0.0, min(1.0, (y - (cy - th // 2)) / max(1, th)))
-        ga[y, :, 0] = int(255 * (1 - t) + 170 * t)
-        ga[y, :, 1] = 255
-        ga[y, :, 2] = int(120 * (1 - t) + 30 * t)
-        ga[y, :, 3] = 255
-    overlay.paste(Image.fromarray(ga, "RGBA"), (0, 0), mask)
+        mask = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(mask).text((tx, ty), text, font=font_ja, fill=255)
+        grad = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        ga = np.array(grad)
+        for y in range(max(0, by0), min(h, by1 + 1)):
+            t = max(0.0, min(1.0, (y - (cy - th // 2)) / max(1, th)))
+            ga[y, :, 0] = int(255 * (1 - t) + 170 * t)
+            ga[y, :, 1] = 255
+            ga[y, :, 2] = int(120 * (1 - t) + 30 * t)
+            ga[y, :, 3] = 255
+        overlay.paste(Image.fromarray(ga, "RGBA"), (0, 0), mask)
 
     comp_img = Image.alpha_composite(orig, overlay)
     q = comp_img.convert("RGB").quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)

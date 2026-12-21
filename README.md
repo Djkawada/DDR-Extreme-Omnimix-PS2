@@ -1,5 +1,7 @@
 # DDR EXTREME OMNIMIX 1.0 FOR PS2
 
+![オムニミックス](assets/omnimix_badge.png)
+
 > **Fork edition (`Djkawada/DDR-Extreme-Omnimix-PS2` — DDR EXTREME オムニミックス)**
 >
 > Improvements included in this fork on top of upstream v1.0:
