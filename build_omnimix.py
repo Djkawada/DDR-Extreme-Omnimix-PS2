@@ -2580,6 +2580,130 @@ def main():
         struct.pack_into("<I", elf, o, new)
     print("carpetas SERIES (modo 8) eliminadas del ciclo de ordenacion: DEFAULT/ABC/BPM/FEET")
 
+    # 11g) desactivar el popup vacio de FOLDER SELECT / Edit Data / LibraryData
+    #      en Select Music (0x15D988/0x15D684 -> salida normal 0x15DB48, y
+    #      0x15C130/0x15C134 impide activar el modo LibraryData 0x908(s4)).
+    folder_popup_patches = [
+        (0x15D988, 0x24020001, 0x1000006F),  # b 0x15db48
+        (0x15D98C, 0xA282090A, 0x00000000),  # nop
+        (0x15D684, 0x24030004, 0x10000130),  # b 0x15db48
+        (0x15D688, 0x24020001, 0x00000000),  # nop
+        (0x15C130, 0x0C049674, 0x00000000),  # nop (no SE)
+        (0x15C134, 0xA2820908, 0xA2800908),  # sb zero, 0x908(s4) (no LibraryData)
+    ]
+    for va, old, new in folder_popup_patches:
+        o = va_to_off(va)
+        cur = struct.unpack_from("<I", elf, o)[0]
+        assert cur == old, (hex(va), hex(cur), hex(old))
+        struct.pack_into("<I", elf, o, new)
+    print("popup FOLDER SELECT / Edit Data desactivado en Select Music")
+
+    # 11g2) redirigir Cross (X, 0x0040) hacia el ciclo de filtros (igual que Start)
+    #       y evitar que corte el audio de preview en Select Music.
+    cross_sort_patches = [
+        (0x15AE6C, 0x30420800, 0x30420840),  # P1: Start | Cross
+        (0x15AE98, 0x30420800, 0x30420840),  # P2: Start | Cross
+        (0x15BFE0, 0x0C049654, 0x00000000),  # no cortar preview con Cross
+    ]
+    for va, old, new in cross_sort_patches:
+        o = va_to_off(va)
+        cur = struct.unpack_from("<I", elf, o)[0]
+        assert cur == old, (hex(va), hex(cur), hex(old))
+        struct.pack_into("<I", elf, o, new)
+    print("boton Cross (X) redirigido al ciclo de filtros (sin cortar preview)")
+
+    # 11h) badge permanente discreto del modo de tri activo en Select Music
+    #      (barra superior: x=77, y=-202, h=30, centrado entre '// Select Music'
+    #      y '++ / 99'; usando sprite 570[34] slot 0x3B y tabla UV nativa
+    #      0x283EF0). Code cave en .text muerto 0x1695B8 (PH0 RWX), enganchado
+    #      desde 0x15FFA0 (ya neutralizado).
+    BADGE_HOOK_VA = 0x15FFA0
+    BADGE_CAVE_VA = 0x1695B8
+    badge_cave = [
+        0x27BDFF40,  # addiu sp, sp, -0xc0
+        0xFFBF00B0,  # sd ra, 0xb0(sp)
+        0x7FB200A0,  # sq s2, 0xa0(sp)
+        0x7FB10090,  # sq s1, 0x90(sp)
+        0x7FB00080,  # sq s0, 0x80(sp)
+        0x00C0902D,  # daddu s2, a2, zero
+        0x3C02005B,  # lui v0, 0x5b
+        0x8043AC3B,  # lb v1, -0x53c5(v0)  ; 0x5BAC3B active sort mode
+        0x24020004,  # addiu v0, zero, 4
+        0x1062000A,  # beq v1, v0, mode_ok
+        0x0000882D,  # daddu s1, zero, zero ; idx=0 (FEET)
+        0x24020002,  # addiu v0, zero, 2
+        0x10620007,  # beq v1, v0, mode_ok
+        0x24110001,  # addiu s1, zero, 1    ; idx=1 (ABC)
+        0x24020008,  # addiu v0, zero, 8
+        0x10620004,  # beq v1, v0, mode_ok
+        0x24110002,  # addiu s1, zero, 2    ; idx=2 (SERIES)
+        0x24020003,  # addiu v0, zero, 3
+        0x14620030,  # bne v1, v0, done
+        0x24110003,  # addiu s1, zero, 3    ; idx=3 (BPM)
+        # mode_ok (+0x050):
+        0x0C048F44,  # jal 0x123d10
+        0x2404003B,  # addiu a0, zero, 0x3b ; TCB slot 0x3B (570[34])
+        0x1040002C,  # beq v0, zero, done
+        0x0040802D,  # daddu s0, v0, zero
+        0x86050000,  # lh a1, 0x0(s0)
+        0x0C047614,  # jal 0x11d850
+        0x03A0202D,  # daddu a0, sp, zero
+        0x3C080028,  # lui t0, 0x28
+        0x25083EF0,  # addiu t0, t0, 0x3ef0 ; sort badge UV table
+        0x001148C0,  # sll t1, s1, 3
+        0x01094021,  # addu t0, t0, t1
+        0x8D0A0000,  # lw t2, 0x0(t0)       ; u_off
+        0x8D0B0004,  # lw t3, 0x4(t0)       ; width
+        0x240C004D,  # addiu t4, zero, 77   ; screen X (centered between '// Select Music' and '++ / 99')
+        0x448C0000,  # mtc1 t4, $f0
+        0x240DFF36,  # addiu t5, zero, -202 ; screen Y (top bar)
+        0x448D0800,  # mtc1 t5, $f1
+        0x46800020,  # cvt.s.w $f0, $f0
+        0x46800860,  # cvt.s.w $f1, $f1
+        0xE7A00050,  # swc1 $f0, 0x50(sp)
+        0xE7A10054,  # swc1 $f1, 0x54(sp)
+        0x240C3600,  # addiu t4, zero, 0x3600
+        0xAFAC0058,  # sw t4, 0x58(sp)
+        0x448B1000,  # mtc1 t3, $f2
+        0x240D001E,  # addiu t5, zero, 30   ; height 30 px
+        0x448D1800,  # mtc1 t5, $f3
+        0x468010A0,  # cvt.s.w $f2, $f2
+        0x468018E0,  # cvt.s.w $f3, $f3
+        0xE7A2005C,  # swc1 $f2, 0x5c(sp)
+        0xE7A30060,  # swc1 $f3, 0x60(sp)
+        0x860C0004,  # lh t4, 0x4(s0)
+        0x018A6021,  # addu t4, t4, t2
+        0x860D0006,  # lh t5, 0x6(s0)
+        0x25AD00B0,  # addiu t5, t5, 0xb0
+        0x448C0000,  # mtc1 t4, $f0
+        0x448D0800,  # mtc1 t5, $f1
+        0x46800020,  # cvt.s.w $f0, $f0
+        0x46800860,  # cvt.s.w $f1, $f1
+        0xE7A00064,  # swc1 $f0, 0x64(sp)
+        0xE7A10068,  # swc1 $f1, 0x68(sp)
+        0x3C0C8080,  # lui t4, 0x8080
+        0x358C8080,  # ori t4, t4, 0x8080
+        0xAFAC006C,  # sw t4, 0x6c(sp)
+        0x240C0100,  # addiu t4, zero, 0x100
+        0xAFAC0070,  # sw t4, 0x70(sp)
+        0x0C046758,  # jal 0x119d60
+        0x27A40050,  # addiu a0, sp, 0x50
+        # done (+0x10C):
+        0x02401021,  # addu v0, s2, zero
+        0xDFBF00B0,  # ld ra, 0xb0(sp)
+        0x7BB200A0,  # lq s2, 0xa0(sp)
+        0x7BB10090,  # lq s1, 0x90(sp)
+        0x7BB00080,  # lq s0, 0x80(sp)
+        0x03E00008,  # jr ra
+        0x27BD00C0,  # addiu sp, sp, 0xc0
+    ]
+    o_hook = va_to_off(BADGE_HOOK_VA)
+    assert struct.unpack_from("<I", elf, o_hook)[0] == 0x0C05A56C
+    struct.pack_into("<I", elf, o_hook, (3 << 26) | (BADGE_CAVE_VA >> 2))
+    o_cave = va_to_off(BADGE_CAVE_VA)
+    struct.pack_into(f"<{len(badge_cave)}I", elf, o_cave, *badge_cave)
+    print(f"badge permanente de ordenacion instalado en {BADGE_CAVE_VA:#x} ({len(badge_cave)*4} B), hook {BADGE_HOOK_VA:#x}")
+
     # 14e) desbloqueo por defecto: se marcan los 44 ids en el bitset de SaveData
     #      (0x2CB450/0x2CB454 = FFFFFFFF/0000FFFF) y en su copia shadow
     #      (0x2C25F0/0x2C25F4), porque 0x1B1C00 restaura save desde shadow.

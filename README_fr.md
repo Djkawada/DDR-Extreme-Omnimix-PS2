@@ -27,7 +27,11 @@ En plus de la v1.0 du projet original [Alberttrujishoo/DDR-Extreme-Omnimix-PS2](
    - Texte **`DDR オムニミックス`** en remplacement de *DanceDanceRevolution* sur le pied de page partagé (`FILEDATA id 566[18]`, icône 4 flèches d'origine conservée) sur *Select Style*, *Select Difficulty*, *Select Music* et *Select Course*.
    - Nécessite la police `/usr/share/fonts/noto-cjk/NotoSansCJK-Black.ttc` (ignoré proprement si absente).
 5. **Nom d'ISO par défaut** : `./DDR_EXTREME_OMNIMIX.iso`.
-6. **Tri par difficulté à la volée (`SORT FEET`) & dossiers retirés** : recycle le mode de tri 4 (`BEST`, `0x16B588`, inutilisé sans sauvegarde) pour trier les 189 chansons par **difficulté (1–10 pieds)** selon `Heavy SP` (repli automatique sur `Challenge SP` pour les 19 titres `*3` de MAX2), remplace l'étiquette `PLAYER'S BEST` dans `FILEDATA id 570[34]` par **`SORT FEET`**, retire `SORT SERIES` (mode 8) du cycle de tri (`DEFAULT → ABC → BPM → SORT FEET`, fini les dossiers vides), et conserve les vraies notes `Beginner`.
+6. **Tri par difficulté (`SORT FEET`), filtres épurés & badge permanent** :
+   - Recycle le mode de tri 4 (`BEST`, `0x16B588`, inutilisé sans sauvegarde) pour trier les 189 chansons par **difficulté (1–10 pieds)** selon `Heavy SP` (repli automatique sur `Challenge SP` pour les 19 titres `*3` de MAX2), remplace l'étiquette `PLAYER'S BEST` dans `FILEDATA id 570[34]` par **`SORT FEET`**, retire `SORT SERIES` (mode 8) du cycle de tri (`DEFAULT → ABC → BPM → SORT FEET`, fini les dossiers vides), et conserve les vraies notes `Beginner`.
+   - Affiche un **badge permanent discret du filtre actif** dans le bandeau supérieur de *Select Music* (`x=77, y=-202`, centré entre `// Select Music` et `++ / 99`, code cave `0x1695B8` accroché en `0x15FFA0`) à partir de la table de sprites native `570[34]`.
+   - Désactive le popup vide **`FOLDER SELECT` / `LibraryData` / `- NO DATA. -`** dans *Select Music* (`0x15D988`, `0x15D684`, `0x15C130/0x15C134`).
+   - Redirige la touche **Croix (`X`, `0x0040`)** vers le cycle de filtres (comme `Start`), **sans couper le son de preview** (`0x15AE6C`, `0x15AE98`, `0x15BFE0`).
 
 ## Prérequis
 
