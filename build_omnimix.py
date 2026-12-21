@@ -2563,6 +2563,23 @@ def main():
         struct.pack_into("<I", elf, o, new)
     print("ordenacion modo 4 (BEST) -> SORT FEET (Heavy SP, fallback Challenge)")
 
+    # 11f) quitar carpetas/SERIES (modo 8) del ciclo de ordenacion en Select Music:
+    #      [1, 8, 2, 3, 4] (mod 5) -> [1, 2, 3, 4, 4] (mod 4)
+    #      (DEFAULT -> ABC -> BPM -> SORT FEET)
+    folder_remove_patches = [
+        (0x2841C4, 8, 2),
+        (0x2841C8, 2, 3),
+        (0x2841CC, 3, 4),
+        (0x15AFA0, 0x2CA20005, 0x2CA20004),  # sltiu v0, a1, 5 -> 4
+        (0x15AFB4, 0x24030005, 0x24030004),  # li v1, 5 -> 4
+    ]
+    for va, old, new in folder_remove_patches:
+        o = va_to_off(va)
+        cur = struct.unpack_from("<I", elf, o)[0]
+        assert cur == old, (hex(va), hex(cur), hex(old))
+        struct.pack_into("<I", elf, o, new)
+    print("carpetas SERIES (modo 8) eliminadas del ciclo de ordenacion: DEFAULT/ABC/BPM/FEET")
+
     # 14e) desbloqueo por defecto: se marcan los 44 ids en el bitset de SaveData
     #      (0x2CB450/0x2CB454 = FFFFFFFF/0000FFFF) y en su copia shadow
     #      (0x2C25F0/0x2C25F4), porque 0x1B1C00 restaura save desde shadow.
