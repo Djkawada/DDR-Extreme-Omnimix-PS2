@@ -12,7 +12,7 @@
 
 [English](README.md) | [Français](README_fr.md)
 
-If you want to donate, you can buy me a coffee here [https://ko-fi.com/alberttrujishoo](https://ko-fi.com/alberttrujishoo)
+If you want to support this fork, you can buy me a coffee here: [https://buymeacoffee.com/pierrejapq](https://buymeacoffee.com/pierrejapq) *(original project by Alberttrujishoo: [ko-fi.com/alberttrujishoo](https://ko-fi.com/alberttrujishoo))*
 
 Self-contained and distributable application that creates **DDR EXTREME OMNIMIX 189**
 (DDR EXTREME JP + 78 songs from DDRMAX JP and DDRMAX2 JP) using **only your

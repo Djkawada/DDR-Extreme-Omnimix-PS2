@@ -2,6 +2,8 @@
 
 [English](README.md) | [Français](README_fr.md)
 
+Pour soutenir ce fork, vous pouvez m'offrir un café ici : [https://buymeacoffee.com/pierrejapq](https://buymeacoffee.com/pierrejapq) *(projet original par Alberttrujishoo : [ko-fi.com/alberttrujishoo](https://ko-fi.com/alberttrujishoo))*
+
 Application autonome qui crée **`DDR_EXTREME_OMNIMIX.iso`** (**189 chansons** = 111 de *DDR EXTREME JP* + 78 de *DDRMAX JP* et *DDRMAX2 JP*) en utilisant **uniquement vos propres copies ISO PS2**.
 
 - `SLPM_653.58` — DDR EXTREME JP (111 chansons de base)
