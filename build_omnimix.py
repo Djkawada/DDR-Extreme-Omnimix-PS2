@@ -2304,14 +2304,30 @@ def main():
                 arr2_hits += 1
     assert arr2_hits >= 20, arr2_hits
     # bucles de limpieza de los arrays (antes 0xFC = 252 -> 256 entradas;
-    # la cola desenrollada escribe 4 entradas extra tras el bucle)
+    # la cola desenrollada escribe 4 entradas extra tras el bucle).
+    # OJO: los bucles incrementan de 8 en 8, por lo que con slti 0x1FC la
+    # iteracion 0x1F8 se ejecuta y sale en 0x200 (512); por ello la cola
+    # desenrollada de 4 palabras se desborda 16 bytes sobre TCB_BLK_B
+    # (0x3F1010..0x3F101F, borrando B_NEW+0x0C) y tras TCB_BLK_B
+    # (0x3F2020..0x3F202F). Se mantienen los limites 0x1FC (cubren 0..511)
+    # y se anulan (NOP) los 8 sw $0 de cada cola desenrollada.
     for va in (0x11C940, 0x11C9E8):
         o = va_to_off(va)
         w = struct.unpack_from("<I", elf, o)[0]
         assert (w & 0xFFFF) == 0xFC, (hex(va), hex(w))
         patch_imm16(va, TCB_SLOT_CAP - 4)
+    for va in (
+        0x11C990, 0x11C998, 0x11C9A0, 0x11C9A4,
+        0x11C9A8, 0x11C9AC, 0x11C9B0, 0x11C9B4,
+        0x11CA38, 0x11CA3C, 0x11CA40, 0x11CA44,
+        0x11CA48, 0x11CA4C, 0x11CA50, 0x11CA54,
+    ):
+        o = va_to_off(va)
+        w = struct.unpack_from("<I", elf, o)[0]
+        assert (w >> 26) == 0x2B and ((w >> 16) & 0x1F) == 0, (hex(va), hex(w))
+        struct.pack_into("<I", elf, o, 0)
     print(f"TCB aux A/B: {A_OLD:#x}/{B_OLD:#x} -> {A_NEW:#x}/{B_NEW:#x} "
-          f"(cap={TCB_SLOT_CAP}, arr2_off={TCB_ARR2_OFF_NEW:#x}, hits={arr2_hits})")
+          f"(cap={TCB_SLOT_CAP}, arr2_off={TCB_ARR2_OFF_NEW:#x}, hits={arr2_hits}, tail NOPed)")
 
     font_init_base = TCB_FONT_VA - 0x4920
     tcb_ref_pairs = [
@@ -2347,6 +2363,15 @@ def main():
     # 0x11DC50: bases para escribir la tabla de fuentes en +0x4920/+0x4940
     patch_addr_pair(0x11DC74, 0x11DC84, font_init_base)
     patch_addr_pair(0x11DCAC, 0x11DCB4, font_init_base)
+    # 0x11DC50: 5 pares lui+sd que ponian a cero TCB_FONT_OLD[0..4]+0x20
+    for idx, (lui_va, sd_va) in enumerate([
+        (0x11DCA0, 0x11DCA4),
+        (0x11DC98, 0x11DC9C),
+        (0x11DC90, 0x11DC94),
+        (0x11DC80, 0x11DC88),
+        (0x11DC54, 0x11DC78),
+    ]):
+        patch_addr_pair(lui_va, sd_va, TCB_FONT_VA + 0x20 + idx * 0x48)
     # 0x11DD60: copia desde la tabla de fuentes (antes 0x52AEC0)
     patch_addr_pair(0x11DD68, 0x11DD70, TCB_FONT_VA)
     # 0x11D550: indice fuente = 0x104 + i -> 0x400 + i (ori)
@@ -2451,9 +2476,8 @@ def main():
     for va, old, new in (
         (0x117DF8, 0x92910002, 0x96910002),            # lbu s1,2(s4) -> lhu s1,2(s4)
         (0x117E04, 0x3090000F, 0x92900004),            # andi s0,a0,0xf -> lbu s0,4(s4)
-        (0x117E08, 0x000426FC, 0x00000000),            # dsll32 a0,a0,0x1b -> nop
-        (0x117E10, 0x000427FE, 0x00000000),            # dsrl32 a0,a0,0x1f -> nop
-        (0x117E1C, 0x10800038, 0x10000038),            # beqz a0 -> b 0x117f00
+        # NO tocar 0x117E08/0x117E10/0x117E1C ni 0x117E24..0x117EFC: esa rama
+        # emite el DMA CALL (0x1164A0) que sube los glifos Shift-JIS a VRAM 0x2460!
     ):
         o = va_to_off(va)
         w = struct.unpack_from("<I", elf, o)[0]
@@ -2704,26 +2728,193 @@ def main():
     struct.pack_into(f"<{len(badge_cave)}I", elf, o_cave, *badge_cave)
     print(f"badge permanente de ordenacion instalado en {BADGE_CAVE_VA:#x} ({len(badge_cave)*4} B), hook {BADGE_HOOK_VA:#x}")
 
+    # 11i) PROTOTIPO (rama feat/mrecord-save): persistencia de MRecord
+    #      (0x3E58F0, 0x6900 B) en archivo companero /BISLPM-65358omni/mrecord.bin
+    #      usando libmc 2.5 (sin tocar BISLPM-65358system ni los 11 sitios 0x8E58).
+    #      Se instala en el hueco muerto 0x1696E4..0x1699EF (tras badge cave).
+    MREC_CAVE_VA = 0x1696E4
+    MREC_CAVE_END = 0x1699F0
+    SCE_MC_GETINFO = 0x1113B0
+    SCE_MC_OPEN    = 0x110BF8
+    SCE_MC_MKDIR   = 0x110D20
+    SCE_MC_CLOSE   = 0x110D58
+    SCE_MC_READ    = 0x110F78
+    SCE_MC_WRITE   = 0x111090
+    SCE_MC_SYNC    = 0x111278
+    MREC_SIZE      = 0x6900
+
+    # Helpers MIPS minimos
+    def _jal(va): return (0x03 << 26) | (va >> 2)
+    def _lui(rt, imm): return (0x0F << 26) | (rt << 16) | (imm & 0xFFFF)
+    def _ori(rt, rs, imm): return (0x0D << 26) | (rs << 21) | (rt << 16) | (imm & 0xFFFF)
+    def _addiu(rt, rs, imm): return (0x09 << 26) | (rs << 21) | (rt << 16) | (imm & 0xFFFF)
+    def _lw(rt, off, rs): return (0x23 << 26) | (rs << 21) | (rt << 16) | (off & 0xFFFF)
+    def _sw(rt, off, rs): return (0x2B << 26) | (rs << 21) | (rt << 16) | (off & 0xFFFF)
+    def _ld(rt, off, rs): return (0x37 << 26) | (rs << 21) | (rt << 16) | (off & 0xFFFF)
+    def _sd(rt, off, rs): return (0x3F << 26) | (rs << 21) | (rt << 16) | (off & 0xFFFF)
+    def _slti(rt, rs, imm): return (0x0A << 26) | (rs << 21) | (rt << 16) | (imm & 0xFFFF)
+    def _bltz(rs, rel): return (0x01 << 26) | (rs << 21) | (0 << 16) | (rel & 0xFFFF)
+    def _beq(rs, rt, rel): return (0x04 << 26) | (rs << 21) | (rt << 16) | (rel & 0xFFFF)
+    def _bne(rs, rt, rel): return (0x05 << 26) | (rs << 21) | (rt << 16) | (rel & 0xFFFF)
+    def _move(rd, rs): return (rs << 21) | (rd << 11) | 0x2D
+    def _jr_ra(): return 0x03E00008
+    def _la(rt, addr):
+        hi = ((addr + 0x8000) >> 16) & 0xFFFF
+        lo = (addr - (hi << 16)) & 0xFFFF
+        return [_lui(rt, hi), _addiu(rt, rt, lo)]
+
+    # Strings embebidos al principio del cave (alineados a 4 bytes)
+    dir_str = b"/BISLPM-65358omni\x00"
+    dir_str += b"\x00" * ((4 - len(dir_str) % 4) % 4)
+    file_str = b"/BISLPM-65358omni/mrecord.bin\x00"
+    file_str += b"\x00" * ((4 - len(file_str) % 4) % 4)
+    dir_va = MREC_CAVE_VA
+    file_va = dir_va + len(dir_str)
+    code_va = file_va + len(file_str)
+
+    # Registros: sp=29, ra=31, s0=16, v0=2, v1=3, a0=4, a1=5, a2=6, a3=7, t0=8, zero=0
+    # Frame 0x30: 0x00=type, 0x04=free, 0x08=fmt, 0x0C=cmd, 0x10=res, 0x20=s0, 0x28=ra
+    def _build_mrec_fn(fn_va, is_save):
+        words = []
+        labels = {}
+        patches = []
+        def pc(): return fn_va + len(words) * 4
+        def emit(w): words.append(w)
+        def label(name): labels[name] = pc()
+        def br(kind, r1, r2, target):
+            patches.append((len(words), kind, r1, r2, target))
+            emit(0)
+
+        # Prologue
+        emit(_addiu(29, 29, -0x30))
+        emit(_sd(31, 0x28, 29))
+        emit(_sd(16, 0x20, 29))
+
+        # sceMcGetInfo(0, 0, sp+0x00, sp+0x04, sp+0x08)
+        emit(_move(4, 0))
+        emit(_move(5, 0))
+        emit(_addiu(6, 29, 0x00))
+        emit(_addiu(7, 29, 0x04))
+        emit(_addiu(8, 29, 0x08))
+        emit(_jal(SCE_MC_GETINFO))
+        emit(0)
+        br("bltz", 2, 0, "done")
+        emit(0)
+        # sceMcSync(0, sp+0x0C, sp+0x10)
+        emit(_move(4, 0))
+        emit(_addiu(5, 29, 0x0C))
+        emit(_addiu(6, 29, 0x10))
+        emit(_jal(SCE_MC_SYNC))
+        emit(0)
+        # if res < -1 -> done
+        emit(_lw(2, 0x10, 29))
+        emit(_slti(3, 2, -1))
+        br("bne", 3, 0, "done")
+        emit(0)
+        # if type != 2 -> done
+        emit(_lw(2, 0x00, 29))
+        emit(_addiu(3, 0, 2))
+        br("bne", 2, 3, "done")
+        emit(0)
+        # if fmt == 0 -> done
+        emit(_lw(2, 0x08, 29))
+        br("beq", 2, 0, "done")
+        emit(0)
+
+        if is_save:
+            # sceMcMkdir(0, 0, dir_va) — ignore error if already exists
+            emit(_move(4, 0))
+            emit(_move(5, 0))
+            for w in _la(6, dir_va): emit(w)
+            emit(_jal(SCE_MC_MKDIR))
+            emit(0)
+            br("bltz", 2, 0, "skip_mkdir_sync")
+            emit(0)
+            emit(_move(4, 0))
+            emit(_addiu(5, 29, 0x0C))
+            emit(_addiu(6, 29, 0x10))
+            emit(_jal(SCE_MC_SYNC))
+            emit(0)
+            label("skip_mkdir_sync")
+
+        # sceMcOpen(0, 0, file_va, mode)  (1=RDONLY, 0x602=WRONLY|CREAT|TRUNC)
+        emit(_move(4, 0))
+        emit(_move(5, 0))
+        for w in _la(6, file_va): emit(w)
+        emit(_jal(SCE_MC_OPEN))
+        emit(_addiu(7, 0, 0x602 if is_save else 1))
+        br("bltz", 2, 0, "done")
+        emit(0)
+        emit(_move(4, 0))
+        emit(_addiu(5, 29, 0x0C))
+        emit(_addiu(6, 29, 0x10))
+        emit(_jal(SCE_MC_SYNC))
+        emit(0)
+        emit(_lw(16, 0x10, 29))      # s0 = fd
+        br("bltz", 16, 0, "done")
+        emit(0)
+
+        # sceMcWrite / sceMcRead (s0, REC_NEW_BASE, 0x6900)
+        emit(_move(4, 16))
+        for w in _la(5, REC_NEW_BASE): emit(w)
+        emit(_jal(SCE_MC_WRITE if is_save else SCE_MC_READ))
+        emit(_addiu(6, 0, MREC_SIZE))
+        emit(_move(4, 0))
+        emit(_addiu(5, 29, 0x0C))
+        emit(_addiu(6, 29, 0x10))
+        emit(_jal(SCE_MC_SYNC))
+        emit(0)
+
+        # sceMcClose(s0)
+        emit(_jal(SCE_MC_CLOSE))
+        emit(_move(4, 16))
+        emit(_move(4, 0))
+        emit(_addiu(5, 29, 0x0C))
+        emit(_addiu(6, 29, 0x10))
+        emit(_jal(SCE_MC_SYNC))
+        emit(0)
+
+        # done: return 1 (matches stubbed 0x1AD670 / 0x1ADB00)
+        label("done")
+        emit(_addiu(2, 0, 1))
+        emit(_ld(31, 0x28, 29))
+        emit(_ld(16, 0x20, 29))
+        emit(_jr_ra())
+        emit(_addiu(29, 29, 0x30))
+
+        for idx, kind, r1, r2, target in patches:
+            rel = (labels[target] - (fn_va + (idx + 1) * 4)) >> 2
+            if kind == "bltz": words[idx] = _bltz(r1, rel)
+            elif kind == "beq": words[idx] = _beq(r1, r2, rel)
+            elif kind == "bne": words[idx] = _bne(r1, r2, rel)
+        return words
+
+    load_va = code_va
+    load_words = _build_mrec_fn(load_va, is_save=False)
+    save_va = load_va + len(load_words) * 4
+    save_words = _build_mrec_fn(save_va, is_save=True)
+    mrec_end_va = save_va + len(save_words) * 4
+    assert mrec_end_va <= MREC_CAVE_END, (hex(mrec_end_va), hex(MREC_CAVE_END))
+
+    o_mrec = va_to_off(MREC_CAVE_VA)
+    blob = dir_str + file_str + struct.pack(f"<{len(load_words)}I", *load_words) + struct.pack(f"<{len(save_words)}I", *save_words)
+    elf[o_mrec:o_mrec + len(blob)] = blob
+
+    # Hook 0x1B1128 (jal 0x1AD670 -> jal load_va) y 0x1B0FE8 (jal 0x1ADB00 -> jal save_va)
+    o_load_hook = va_to_off(0x1B1128)
+    assert struct.unpack_from("<I", elf, o_load_hook)[0] == 0x0C06B59C
+    struct.pack_into("<I", elf, o_load_hook, _jal(load_va))
+    o_save_hook = va_to_off(0x1B0FE8)
+    assert struct.unpack_from("<I", elf, o_save_hook)[0] == 0x0C06B6C0
+    struct.pack_into("<I", elf, o_save_hook, _jal(save_va))
+    print(f"MRecord companion save instalado en {MREC_CAVE_VA:#x}..{mrec_end_va:#x} ({len(blob)} B): load={load_va:#x}, save={save_va:#x}")
+
     # 14e) desbloqueo por defecto: se marcan los 44 ids en el bitset de SaveData
     #      (0x2CB450/0x2CB454 = FFFFFFFF/0000FFFF) y en su copia shadow
     #      (0x2C25F0/0x2C25F4), porque 0x1B1C00 restaura save desde shadow.
-    #      - Ruta de carga (0x1B107C): salta al stub B en 0x117E80 y conserva
-    #        el flag de estado 0x1ac=1.
-    #      - Save por defecto (0x19B0E0): su memset se redirige al stub A en
-    #        0x117E24 (zona muerta de 0x117D70), que hace memset y luego marca
-    #        ambos bitsets.
-    unlock_patch = [
-        0x0C045FA0,  # jal 0x117e80 (stub B)
-        0x00000000,  # nop
-        0x10000008,  # b 0x1b10a8
-        0x00000000,  # nop
-        0, 0, 0, 0, 0, 0, 0,
-    ]
-    o = va_to_off(0x1B107C)
-    old_unlock = struct.unpack_from("<7I", elf, o)
-    assert old_unlock[0] == 0x8C22B450 and old_unlock[1] == 0x30420001 \
-        and old_unlock[2] == 0x10400008, [hex(x) for x in old_unlock]
-    struct.pack_into("<11I", elf, o, *unlock_patch)
+    #      IMPORTANTE: los stubs se instalan en PH1 (0x6DC000, zona libre tras
+    #      video_extra) y NO en 0x117E24..0x117EFC, que es la rama DMA CALL de
+    #      los glifos Shift-JIS (0x1164C0 / VRAM 0x2460).
     unlock_cave_a = [
         0x27BDFFF0, 0xFFBF0000,          # addiu sp,-16 ; sd ra,0(sp)
         0x0C09246E, 0x00000000,          # jal 0x2491b8 (memset) ; nop
@@ -2743,34 +2934,51 @@ def main():
         0x8F828104, 0x24030001, 0xAC4301AC,  # lw v0,-0x7efc(gp); li v1,1; sw 0x1ac(v0)
         0x03E00008, 0x00000000,          # jr ra ; nop
     ]
-    o = va_to_off(0x117E24)
-    assert struct.unpack_from("<I", elf, o)[0] == 0x8EA45004
-    struct.pack_into(f"<{len(unlock_cave_a)}I", elf, o, *unlock_cave_a)
-    o_b = va_to_off(0x117E80)
-    assert o_b == va_to_off(0x117E24) + len(unlock_cave_a) * 4 + 16
-    struct.pack_into(f"<{len(unlock_cave_b)}I", elf, o_b, *unlock_cave_b)
-    # stub C: copia 0xF46C00 -> SaveData (0x1BDE30) y re-marca el bitset de save
+    # stub C: marca save + shadow ANTES de memcpy(0xF46C00, 0x2C58A0, 0x8E58)
     unlock_cave_c = [
         0x27BDFFF0, 0xFFBF0000,          # addiu sp,-16 ; sd ra,0(sp)
+        0x3C08002D, 0x2508B450,          # t0 = 0x2cb450 (preserva a0/a1/a2)
+        0x2409FFFF, 0xAD090000, 0x3409FFFF, 0xAD090004,
+        0x3C08002C, 0x250825F0,          # t0 = 0x2c25f0 (shadow)
+        0x2409FFFF, 0xAD090000, 0x3409FFFF, 0xAD090004,
         0x0C092466, 0x00000000,          # jal 0x249198 (memcpy) ; nop
-        0x3C02002D, 0x2442B450,          # save 0x2cb450
-        0x2403FFFF, 0xAC430000, 0x3403FFFF, 0xAC430004,
         0xDFBF0000, 0x03E00008, 0x27BD0010,
     ]
-    o_c = va_to_off(0x117EC4)
-    assert o_c == o_b + len(unlock_cave_b) * 4
-    struct.pack_into(f"<{len(unlock_cave_c)}I", elf, o_c, *unlock_cave_c)
+    UNLOCK_CAVE_A_VA = 0x6DC000
+    assert VIDEO_EXTRA_VA + len(extra_buf) <= UNLOCK_CAVE_A_VA
+    UNLOCK_CAVE_B_VA = UNLOCK_CAVE_A_VA + len(unlock_cave_a) * 4
+    UNLOCK_CAVE_C_VA = UNLOCK_CAVE_B_VA + len(unlock_cave_b) * 4
+    UNLOCK_END_VA = UNLOCK_CAVE_C_VA + len(unlock_cave_c) * 4
+    assert UNLOCK_END_VA <= LOAD_VA + BLOB_SIZE
+    o_uc = BLOB_FILE_OFF + (UNLOCK_CAVE_A_VA - LOAD_VA)
+    assert all(b == 0 for b in elf[o_uc:o_uc + (UNLOCK_END_VA - UNLOCK_CAVE_A_VA)])
+    struct.pack_into(f"<{len(unlock_cave_a)}I", elf, o_uc, *unlock_cave_a)
+    struct.pack_into(f"<{len(unlock_cave_b)}I", elf, o_uc + len(unlock_cave_a) * 4, *unlock_cave_b)
+    struct.pack_into(f"<{len(unlock_cave_c)}I", elf, o_uc + (len(unlock_cave_a) + len(unlock_cave_b)) * 4, *unlock_cave_c)
+
+    unlock_patch = [
+        _jal(UNLOCK_CAVE_B_VA),
+        0x00000000,  # nop
+        0x10000008,  # b 0x1b10a8
+        0x00000000,  # nop
+        0, 0, 0, 0, 0, 0, 0,
+    ]
+    o = va_to_off(0x1B107C)
+    old_unlock = struct.unpack_from("<7I", elf, o)
+    assert old_unlock[0] == 0x8C22B450 and old_unlock[1] == 0x30420001 \
+        and old_unlock[2] == 0x10400008, [hex(x) for x in old_unlock]
+    struct.pack_into("<11I", elf, o, *unlock_patch)
     o = va_to_off(0x1BDE30)
     assert struct.unpack_from("<I", elf, o)[0] == 0x0C092466
-    struct.pack_into("<I", elf, o, 0x0C045FB1)  # jal 0x117ec4
+    struct.pack_into("<I", elf, o, _jal(UNLOCK_CAVE_C_VA))
     o = va_to_off(0x19B104)
     assert struct.unpack_from("<I", elf, o)[0] == 0x0C09246E
-    struct.pack_into("<I", elf, o, 0x0C045F89)  # jal 0x117e24
+    struct.pack_into("<I", elf, o, _jal(UNLOCK_CAVE_A_VA))
     # courses: FUN_00236ac0 (chequeo de desbloqueo de course) -> siempre 1
     o = va_to_off(0x236AC0)
     assert struct.unpack_from("<3I", elf, o) == (0x8F83A03C, 0x00041080, 0x00431021)
     struct.pack_into("<3I", elf, o, 0x24020001, 0x03E00008, 0x00000000)
-    print("desbloqueo por defecto: bitset SaveData+0x5bb0/shadow = 44 ids activos; courses siempre disponibles")
+    print(f"desbloqueo por defecto en PH1 ({UNLOCK_CAVE_A_VA:#x}..{UNLOCK_END_VA:#x}): bitset SaveData+0x5bb0/shadow = 44 ids activos; 0x117E24..0x117EFC intacto")
 
     print(f"ELF parcheado; tables: meta={META_VA:#x} preview={PREVIEW_VA:#x} "
           f"audio={AUDIO_VA:#x} bg={BG_VA:#x} synth={SYNTH_VA:#x} ordered={ORDERED_VA:#x}")
