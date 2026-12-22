@@ -78,7 +78,8 @@ python3 build_omnimix.py \
 
 ## Vérification
 
-Testé sur **PCSX2 v2.9.249** (Linux, BIOS japonais `SCPH-70000`, rendus `Vulkan` et `Software`, **sans carte mémoire** et **sans `.pnach`**) : boot direct sur `WARNING` → intro → logo `オムニミックス` → menu épuré à 5 entrées → `Select Music` avec les 189 chansons à **60 FPS / 100 %**.
+- **PCSX2 v2.9.249** (Linux, BIOS japonais `SCPH-70000`, rendus `Vulkan` et `Software`, **sans carte mémoire** et **sans `.pnach`**) : boot direct sur `WARNING` → intro → logo `オムニミックス` → menu épuré à 5 entrées → `Select Music` avec les 189 chansons à **60 FPS / 100 %**.
+- **Vraie PS2** (SSD interne APA injecté via `hdl_dump` en `SLPM_653.58` / `*u4`, lancé via OPL / HDLoader) : **fonctionnement confirmé**.
 
 ## Légalité & Licence
 
