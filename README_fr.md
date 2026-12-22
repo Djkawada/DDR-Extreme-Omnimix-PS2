@@ -28,9 +28,14 @@ Changez de mode de tri à la volée avec **Start (maintenu)** ou **Croix (`X`)**
 
 En plus de la v1.0 du projet original [Alberttrujishoo/DDR-Extreme-Omnimix-PS2](https://github.com/Alberttrujishoo/DDR-Extreme-Omnimix-PS2) :
 
-1. **Correction critique — débordement `TCB_BLK_A/B` (`0x11C940`, `0x11C9E8`)** : les bornes des boucles d'effacement passent de `0x200` à `0x1FC` (`TCB_SLOT_CAP - 4`) afin que la queue déroulée de 4 écritures n'écrase plus l'en-tête de `TCB_BLK_B` (`0x3F1010..0x3F101F`).
-2. **Suppression complète du dialogue carte mémoire au démarrage (`0x1BDC7C`)** : la branche `beqz a0, 0x1bdcb0` est forcée en saut inconditionnel `b 0x1bdcb0` (état 13). Plus aucun rectangle bleu vide au démarrage, même **sans carte mémoire** ou avec une carte vierge.
-3. **Menu principal épuré (style arcade)** :
+1. **Correction critique — débordement `TCB_BLK_A/B` (`0x11C940`, `0x11C9E8`, `0x11C990..0x11C9B4`, `0x11CA38..0x11CA54`)** : les deux boucles incrémentant de `8` en `8`, `slti 0x1FC` sortait encore à `0x200` et écrasait l'en-tête de `TCB_BLK_B` (`0x3F1010..0x3F101F`). Les limites restent à `0x1FC`, les 16 `sw $0` des queues déroulées sont NOPés, et les 5 paires `lui+sd` oubliées de `0x11DC50` sont relocalisées vers `TCB_FONT_VA + 0x20 + i*0x48` (`0x3FC020..0x3FC140`).
+2. **Correction critique — textes Shift-JIS en rectangles pleins (`0x117E08/10/1C`, `0x117E24..0x117EFC`)** : restaure la branche `DMA CALL` (`0x1164A0` → VRAM GS `0x2460`) écrasée par `unlock_cave_a/b/c` dans le projet d'origine. Tous les textes (descriptions du Menu principal, des Options et dialogues carte mémoire) redeviennent parfaitement lisibles. `unlock_cave_a/b/c` sont déplacés en `PH1` (`0x6DC000..0x6DC0D4`) avec le correctif de `unlock_cave_c` (bitset + shadow mis à jour *avant* `memcpy`).
+3. **Sauvegarde complète des 189 chansons & des options (`/BISLPM-65358omni/mrecord.bin`)** :
+   - Persiste **`MRecord`** (`0x3E58F0`, `0x6900` o) **et `SaveData`** (`0x2C58A0`, `0x8E58` o : options, courses Oni/Nonstop, high scores) dans un fichier compagnon dédié (`0xF758` = `63 320` o) via `libmc` 2.5 (`PH1 0x6DC100..0x6DC478`), sans toucher à `BISLPM-65358system`.
+   - **Auto-load silencieux au démarrage** (`0x1BDCB0`), **auto-save après chaque chanson** (`0x19B0B0`) et **Save/Load manuel** dans *Options → Save/Load* (`0x1AD670` = Save, `0x1ADB00` = Load).
+   - **Aucune boîte cyan vide** sans carte mémoire ou avec une carte non formatée (`0x1BDC7C -> b 0x1bdcb0`).
+   - **UI des records (`11b`) réactivée** : icônes de rang sur *Select Music* (`0x164934`, `0x164994`), barres `1P`/`2P` (`0x1699F0`, `0x169E00`), *« It's a New Record! »* (`0x1486D4`, `0x14B220`) et voix de l'annonceur (`0x147AB8/C/94`).
+4. **Menu principal épuré (style arcade)** :
    - Masque `DIET MODE`, `LESSON MODE`, `RECORDS`, `INFORMATION` et `CREDITS`.
    - Conserve `GAME MODE`, `TRAINING MODE`, `EDIT MODE`, `OPTIONS` et `ENDLESS MODE`.
    - Recentrage vertical automatique, navigation Haut/Bas mise à jour et suppression des badges `NEW!` clignotants (`0x18FDE4: nop`).

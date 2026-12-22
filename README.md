@@ -26,11 +26,16 @@ Cycle through all 4 sort modes on the fly with **Start (hold)** or **Cross (`X`)
 
 ## All improvements in this fork
 
-1. **Critical fix — `TCB_BLK_A/B` clear loop tail overflow (`0x11C940`, `0x11C9E8`)**  
-   Patches the loop limits from `0x200` to `0x1FC` (`TCB_SLOT_CAP - 4`) so the 4-word unrolled tail no longer wipes `TCB_BLK_B`'s header (`0x3F1010..0x3F101F`).
-2. **Complete boot Memory Card dialog bypass (`0x1BDC7C`)**  
-   Forces `beqz a0, 0x1bdcb0` to unconditional `b 0x1bdcb0` (state 13), completely skipping the empty cyan dialog when booting with no memory card or an unformatted card.
-3. **Clean arcade main menu**  
+1. **Critical fix — `TCB_BLK_A/B` clear loop tail overflow (`0x11C940`, `0x11C9E8`, `0x11C990..0x11C9B4`, `0x11CA38..0x11CA54`)**  
+   Because both loops increment by `8`, `slti 0x1FC` still ran the `0x1F8` iteration and exited at `0x200`, wiping `TCB_BLK_B`'s header (`0x3F1010..0x3F101F`, including `B_NEW+0x0C`). Keeps `0x1FC` and NOPs all 16 unrolled tail `sw $0` writes, and relocates the 5 missed `TCB_FONT_OLD` zeroing stores in `0x11DC50` to `TCB_FONT_VA + 0x20 + i*0x48` (`0x3FC020..0x3FC140`).
+2. **Critical fix — Shift-JIS text solid-rectangle bug (`0x117E08/10/1C`, `0x117E24..0x117EFC`)**  
+   Restores the Shift-JIS glyph `DMA CALL` branch (`0x1164A0` → GS VRAM `0x2460`) that upstream had overwritten with `unlock_cave_a/b/c`, fixing all menu descriptions, options descriptions, and memory card dialog text. Relocates `unlock_cave_a/b/c` to unused space in `PH1` (`0x6DC000..0x6DC0D4`) and fixes `unlock_cave_c` to update both `0x2CB450/F4` and shadow `0x2C25F0/F4` before `memcpy`.
+3. **Full 189-song score & options persistence (`/BISLPM-65358omni/mrecord.bin`)**  
+   - Stores **`MRecord`** (`0x3E58F0`, `0x6900` B = all 192 slots) **and `SaveData`** (`0x2C58A0`, `0x8E58` B = options, Oni/Nonstop courses, high scores) in a dedicated companion file (`0xF758` = `63,320` B) via PS2 SDK `libmc` 2.5 (`PH1 0x6DC100..0x6DC478`), without touching vanilla `BISLPM-65358system`.
+   - **Silent boot auto-load** (`0x1BDCB0`), **post-song auto-save** (`0x19B0B0`), and **manual Save/Load** in *Options → Save/Load* (`0x1AD670` = Save, `0x1ADB00` = Load).
+   - **Zero empty cyan boot dialog** when no memory card is inserted or unformatted (`0x1BDC7C -> b 0x1bdcb0`).
+   - **Re-enables `11b` record UI**: *Select Music* record/grade icons (`0x164934`, `0x164994`), `1P`/`2P` best-score bars (`0x1699F0`, `0x169E00`), *"It's a New Record!"* text (`0x1486D4`, `0x14B220`), and announcer voice (`0x147AB8/C/94`).
+4. **Clean arcade main menu**  
    - Hides `DIET MODE`, `LESSON MODE`, `RECORDS`, `INFORMATION`, and `CREDITS`.
    - Keeps `GAME MODE`, `TRAINING MODE`, `EDIT MODE`, `OPTIONS`, and `ENDLESS MODE`.
    - Vertically re-centers the visible items, updates Up/Down navigation loops, and removes the stray blinking `NEW!` badges (`0x18FDE4: nop`).

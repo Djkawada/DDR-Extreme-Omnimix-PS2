@@ -2389,56 +2389,18 @@ def main():
     print(f"TCB slots: {TCB_SLOT_OLD:#x} (260) -> {TCB_SLOT_VA:#x} (cap={TCB_SLOT_CAP}); "
           f"fuentes {TCB_FONT_OLD:#x} -> {TCB_FONT_VA:#x}")
 
-    # 11b) presentacion arcade: sin records personales ni "It's a New Record!"
-    #      - Select Music: se oculta el icono de record/rango por fila sin
-    #        dejar el sprite sin inicializar (si se salta la llamada, el slot
-    #        conserva textura/UV viejos y produce artefactos). Se mantienen las
-    #        llamadas FUN_00126f10/FUN_00126cc0 y se pone su rectangulo final a
-    #        ancho 0 y alto 0: 0x164934 (alto, t1=s5) -> addiu t1,zero,0 y
-    #        0x164994 (ancho, t0=0x24) -> addiu t0,zero,0.
-    #      - Resultado: se eliminan las dos llamadas que dibujan el texto
-    #        "It's a New Record!" (jal FUN_0014e270 en 0x1486D4 y 0x14B220).
-    #      - Anunciador (FUN_00147770, modo 0): se salta la rama de nuevo record
-    #        (0x147AB8 -> salto incondicional a la seleccion por rango 0x147B50)
-    #        y se anula el override de voz 0x118 (0x147C94 -> nop). Asi el
-    #        anunciador usa las lineas de voz por calificacion/rango existentes.
-    o = va_to_off(0x164934)
-    assert struct.unpack_from("<I", elf, o)[0] == 0x02A0482D
-    struct.pack_into("<I", elf, o, 0x24090000)       # alto 0 del icono record (t1=0)
-    o = va_to_off(0x164994)
-    assert struct.unpack_from("<I", elf, o)[0] == 0x24080024
-    struct.pack_into("<I", elf, o, 0x24080000)       # ancho 0 del icono record (t0=0)
-    for va_u in (0x1486D4, 0x14B220):
-        o = va_to_off(va_u)
-        w = struct.unpack_from("<I", elf, o)[0]
-        assert w == 0x0C05389C, (hex(va_u), hex(w))
-        struct.pack_into("<I", elf, o, 0)
-    o = va_to_off(0x147AB8)
-    assert struct.unpack_from("<I", elf, o)[0] == 0x10E00025
-    struct.pack_into("<I", elf, o, 0x10000025)       # beq zero,zero,0x147b50
-    o = va_to_off(0x147ABC)
-    assert struct.unpack_from("<I", elf, o)[0] == 0x3C020028
-    struct.pack_into("<I", elf, o, 0)                # nop (delay slot)
-    o = va_to_off(0x147C94)
-    assert struct.unpack_from("<I", elf, o)[0] == 0x24060118
-    struct.pack_into("<I", elf, o, 0)                # sin override voz 0x118
-    #      - Select Music: se elimina la barra de record/mejor puntuacion por
-    #        jugador ("1P ....." / "2P .....") que se dibuja sobre la rueda.
-    #        FUN_00169e00 (llamada desde FUN_001603d0 en 0x16054C) dibuja la
-    #        barra TCB 0x3B (176x24) y 10 glifos de 16x16 con el score del
-    #        cache (W+0x1398). FUN_001699f0 (0x160638) hace lo mismo en el modo
-    #        alternativo. Ambas devuelven param_3 (indice de sprite, a2) sin
-    #        dibujar: jr ra; addu v0,a2,zero.
-    #      - Select Music: se eliminan los 5 indicadores de dificultades
-    #        disponibles (iconos de colores 習/初/中/上/激 sobre la caja
-    #        STAGE/SPEED): los dibuja FUN_001695b0 (llamada en 0x15FFA0 desde
-    #        FUN_0015fd70) con FUN_001199c0. Se neutraliza devolviendo param_3.
-    for va_u, w_orig in ((0x1695B0, 0x27BDFEB0), (0x1699F0, 0x27BDFF20), (0x169E00, 0x27BDFF30)):
-        o = va_to_off(va_u)
-        assert struct.unpack_from("<I", elf, o)[0] == w_orig, (hex(va_u), hex(struct.unpack_from("<I", elf, o)[0]))
-        struct.pack_into("<I", elf, o, 0x03E00008)       # jr ra
-        struct.pack_into("<I", elf, o + 4, 0x00C01021)   # addu v0,a2,zero
-    print("UI/announcer arcade: icono record oculto, sin barra score/record, sin indicadores de dificultad, sin texto New Record, voz por rango")
+    # 11b) UI de records REACTIVADA (rama feat/mrecord-save):
+    #      Se mantienen activos el icono de record/rango en Select Music
+    #      (0x164934/0x164994), las barras de mejor puntuacion 1P/2P
+    #      (0x1699F0/0x169E00), el texto "It's a New Record!" (0x1486D4/0x14B220)
+    #      y la voz del anunciador (0x147AB8/0x147ABC/0x147C94).
+    #      Se mantiene neutralizada FUN_001695b0 (0x1695B0) porque su cuerpo
+    #      en 0x1695B8 aloja el cave del badge permanente de ordenacion.
+    o = va_to_off(0x1695B0)
+    assert struct.unpack_from("<I", elf, o)[0] == 0x27BDFEB0, hex(struct.unpack_from("<I", elf, o)[0])
+    struct.pack_into("<I", elf, o, 0x03E00008)       # jr ra
+    struct.pack_into("<I", elf, o + 4, 0x00C01021)   # addu v0,a2,zero
+    print("UI de records reactivada (icono/barras/New Record/anunciador); 0x1695B0 sigue reservado para badge de ordenacion")
 
     # 14c) el TCB de UI 88x72 que devuelve FUN_001af6b0 (puntero 0x67f770) se
     #      registraba con id fijo 0xf4 (244) en 0x147754 y 0x17fd1c. Al ampliar
@@ -2728,13 +2690,210 @@ def main():
     struct.pack_into(f"<{len(badge_cave)}I", elf, o_cave, *badge_cave)
     print(f"badge permanente de ordenacion instalado en {BADGE_CAVE_VA:#x} ({len(badge_cave)*4} B), hook {BADGE_HOOK_VA:#x}")
 
+    # 11i) Persistencia de MRecord (0x3E58F0, 0x6900 B) en archivo companero
+    #      /BISLPM-65358omni/mrecord.bin usando libmc 2.5 (sin tocar
+    #      BISLPM-65358system ni los 11 sitios 0x8E58).
+    #      Instalado en PH1 (0x6DC100.., tras unlock_cave_a/b/c).
+    #      OJO: 0x1AD670 = SAVE (ctx gp-0x7E48), 0x1ADB00 = LOAD (ctx gp-0x7E44).
+    MREC_CAVE_VA = 0x6DC100
+    MREC_CAVE_END = 0x6E0000
+    SCE_MC_GETINFO = 0x1113B0
+    SCE_MC_OPEN    = 0x110BF8
+    SCE_MC_MKDIR   = 0x110D20
+    SCE_MC_CLOSE   = 0x110D58
+    SCE_MC_READ    = 0x110F78
+    SCE_MC_WRITE   = 0x111090
+    SCE_MC_SYNC    = 0x111278
+    MREC_SIZE      = 0x6900
+    SAVEDATA_VA    = 0x2C58A0
+    SAVEDATA_SIZE  = 0x8E58
+
+    # Helpers MIPS minimos
+    def _j(va): return (0x02 << 26) | (va >> 2)
+    def _jal(va): return (0x03 << 26) | (va >> 2)
+    def _lui(rt, imm): return (0x0F << 26) | (rt << 16) | (imm & 0xFFFF)
+    def _ori(rt, rs, imm): return (0x0D << 26) | (rs << 21) | (rt << 16) | (imm & 0xFFFF)
+    def _addiu(rt, rs, imm): return (0x09 << 26) | (rs << 21) | (rt << 16) | (imm & 0xFFFF)
+    def _lw(rt, off, rs): return (0x23 << 26) | (rs << 21) | (rt << 16) | (off & 0xFFFF)
+    def _ld(rt, off, rs): return (0x37 << 26) | (rs << 21) | (rt << 16) | (off & 0xFFFF)
+    def _sd(rt, off, rs): return (0x3F << 26) | (rs << 21) | (rt << 16) | (off & 0xFFFF)
+    def _slti(rt, rs, imm): return (0x0A << 26) | (rs << 21) | (rt << 16) | (imm & 0xFFFF)
+    def _bltz(rs, rel): return (0x01 << 26) | (rs << 21) | (0 << 16) | (rel & 0xFFFF)
+    def _beq(rs, rt, rel): return (0x04 << 26) | (rs << 21) | (rt << 16) | (rel & 0xFFFF)
+    def _bne(rs, rt, rel): return (0x05 << 26) | (rs << 21) | (rt << 16) | (rel & 0xFFFF)
+    def _move(rd, rs): return (rs << 21) | (rd << 11) | 0x2D
+    def _jr_ra(): return 0x03E00008
+    def _la(rt, addr):
+        hi = ((addr + 0x8000) >> 16) & 0xFFFF
+        lo = (addr - (hi << 16)) & 0xFFFF
+        return [_lui(rt, hi), _addiu(rt, rt, lo)]
+
+    # Strings embebidos al principio del cave (alineados a 4 bytes)
+    dir_str = b"/BISLPM-65358omni\x00"
+    dir_str += b"\x00" * ((4 - len(dir_str) % 4) % 4)
+    file_str = b"/BISLPM-65358omni/mrecord.bin\x00"
+    file_str += b"\x00" * ((4 - len(file_str) % 4) % 4)
+    dir_va = MREC_CAVE_VA
+    file_va = dir_va + len(dir_str)
+    code_va = file_va + len(file_str)
+
+    # Registros: sp=29, ra=31, s0=16, v0=2, v1=3, a0=4, a1=5, a2=6, a3=7, t0=8, zero=0
+    # Frame 0x30: 0x00=type, 0x04=free, 0x08=fmt, 0x0C=cmd, 0x10=res, 0x20=s0, 0x28=ra
+    def _build_mrec_fn(fn_va, is_save):
+        words, labels, patches = [], {}, []
+        def pc(): return fn_va + len(words) * 4
+        def emit(w): words.append(w)
+        def label(name): labels[name] = pc()
+        def br(kind, r1, r2, target):
+            patches.append((len(words), kind, r1, r2, target))
+            emit(0)
+
+        emit(_addiu(29, 29, -0x30))
+        emit(_sd(31, 0x28, 29))
+        emit(_sd(16, 0x20, 29))
+
+        # Drenar cualquier comando libmc async pendiente antes de sceMcGetInfo
+        emit(_move(4, 0)); emit(_addiu(5, 29, 0x0C)); emit(_addiu(6, 29, 0x10))
+        emit(_jal(SCE_MC_SYNC)); emit(0)
+
+        # sceMcGetInfo(0, 0, &type, &free, &fmt)
+        emit(_move(4, 0)); emit(_move(5, 0))
+        emit(_addiu(6, 29, 0x00)); emit(_addiu(7, 29, 0x04)); emit(_addiu(8, 29, 0x08))
+        emit(_jal(SCE_MC_GETINFO)); emit(0)
+        br("bltz", 2, 0, "done"); emit(0)
+        emit(_move(4, 0)); emit(_addiu(5, 29, 0x0C)); emit(_addiu(6, 29, 0x10))
+        emit(_jal(SCE_MC_SYNC)); emit(0)
+        # if res < -1 || type != 2 || fmt == 0 -> done
+        emit(_lw(2, 0x10, 29)); emit(_slti(3, 2, -1))
+        br("bne", 3, 0, "done"); emit(0)
+        emit(_lw(2, 0x00, 29)); emit(_addiu(3, 0, 2))
+        br("bne", 2, 3, "done"); emit(0)
+        emit(_lw(2, 0x08, 29))
+        br("beq", 2, 0, "done"); emit(0)
+
+        if is_save:
+            emit(_move(4, 0)); emit(_move(5, 0))
+            for w in _la(6, dir_va): emit(w)
+            emit(_jal(SCE_MC_MKDIR)); emit(0)
+            br("bltz", 2, 0, "skip_mkdir_sync"); emit(0)
+            emit(_move(4, 0)); emit(_addiu(5, 29, 0x0C)); emit(_addiu(6, 29, 0x10))
+            emit(_jal(SCE_MC_SYNC)); emit(0)
+            label("skip_mkdir_sync")
+
+        # sceMcOpen(0, 0, file_va, mode)  (1=RDONLY, 0x202=WRONLY|CREAT)
+        emit(_move(4, 0)); emit(_move(5, 0))
+        for w in _la(6, file_va): emit(w)
+        emit(_jal(SCE_MC_OPEN)); emit(_addiu(7, 0, 0x202 if is_save else 1))
+        br("bltz", 2, 0, "done"); emit(0)
+        emit(_move(4, 0)); emit(_addiu(5, 29, 0x0C)); emit(_addiu(6, 29, 0x10))
+        emit(_jal(SCE_MC_SYNC)); emit(0)
+        emit(_lw(16, 0x10, 29))      # s0 = fd
+        br("bltz", 16, 0, "done"); emit(0)
+
+        # sceMcWrite / sceMcRead (s0, REC_NEW_BASE, 0x6900)
+        emit(_move(4, 16))
+        for w in _la(5, REC_NEW_BASE): emit(w)
+        emit(_jal(SCE_MC_WRITE if is_save else SCE_MC_READ)); emit(_addiu(6, 0, MREC_SIZE))
+        emit(_move(4, 0)); emit(_addiu(5, 29, 0x0C)); emit(_addiu(6, 29, 0x10))
+        emit(_jal(SCE_MC_SYNC)); emit(0)
+
+        # Tambien guardar/cargar SaveData (0x2C58A0, 0x8E58 B): opciones,
+        # records de courses Oni/Nonstop, high_score, etc.
+        emit(_move(4, 16))
+        for w in _la(5, SAVEDATA_VA): emit(w)
+        emit(_jal(SCE_MC_WRITE if is_save else SCE_MC_READ)); emit(_ori(6, 0, SAVEDATA_SIZE))
+        emit(_move(4, 0)); emit(_addiu(5, 29, 0x0C)); emit(_addiu(6, 29, 0x10))
+        emit(_jal(SCE_MC_SYNC)); emit(0)
+
+        if not is_save:
+            # Re-aplicar los 44 desbloqueos tras cargar SaveData
+            for w in _la(9, 0x2CB450): emit(w)
+            emit(_addiu(10, 0, -1)); emit(0xAD2A0000)
+            emit(_ori(10, 0, 0xFFFF)); emit(0xAD2A0004)
+            for w in _la(9, 0x2C25F0): emit(w)
+            emit(_addiu(10, 0, -1)); emit(0xAD2A0000)
+            emit(_ori(10, 0, 0xFFFF)); emit(0xAD2A0004)
+
+        # sceMcClose(s0)
+        emit(_jal(SCE_MC_CLOSE)); emit(_move(4, 16))
+        emit(_move(4, 0)); emit(_addiu(5, 29, 0x0C)); emit(_addiu(6, 29, 0x10))
+        emit(_jal(SCE_MC_SYNC)); emit(0)
+
+        # Marcar exito en ctx->0x5C (0x1AD670=SAVE uses gp-0x7E48; 0x1ADB00=LOAD uses gp-0x7E44)
+        if is_save:
+            emit(0x8F8381B8)  # lw v1, -0x7e48(gp)
+            emit(0x24020001)  # addiu v0, zero, 1
+            emit(0xAC62005C)  # sw v0, 0x5c(v1)
+        else:
+            emit(0x8F8381BC)  # lw v1, -0x7e44(gp)
+            emit(0x24020001)  # addiu v0, zero, 1
+            emit(0xAC62005C)  # sw v0, 0x5c(v1)
+            emit(0xAC600058)  # sw zero, 0x58(v1)
+
+        label("done")
+        emit(_addiu(2, 0, 1))
+        emit(_ld(31, 0x28, 29))
+        emit(_ld(16, 0x20, 29))
+        emit(_jr_ra())
+        emit(_addiu(29, 29, 0x30))
+
+        for idx, kind, r1, r2, target in patches:
+            rel = (labels[target] - (fn_va + (idx + 1) * 4)) >> 2
+            if kind == "bltz": words[idx] = _bltz(r1, rel)
+            elif kind == "beq": words[idx] = _beq(r1, r2, rel)
+            elif kind == "bne": words[idx] = _bne(r1, r2, rel)
+        return words
+
+    load_va = code_va
+    load_words = _build_mrec_fn(load_va, is_save=False)
+    save_va = load_va + len(load_words) * 4
+    save_words = _build_mrec_fn(save_va, is_save=True)
+    mrec_end_va = save_va + len(save_words) * 4
+    assert mrec_end_va <= MREC_CAVE_END, (hex(mrec_end_va), hex(MREC_CAVE_END))
+
+    o_mrec = va_to_off(MREC_CAVE_VA)
+    blob = dir_str + file_str + struct.pack(f"<{len(load_words)}I", *load_words) + struct.pack(f"<{len(save_words)}I", *save_words)
+    assert all(b == 0 for b in elf[o_mrec:o_mrec + len(blob)])
+    elf[o_mrec:o_mrec + len(blob)] = blob
+
+    # Redirigir 0x1AD670 (SAVE) -> save_va y 0x1ADB00 (LOAD) -> load_va
+    struct.pack_into("<III", elf, va_to_off(0x1AD670), _j(save_va), 0, 0)
+    struct.pack_into("<III", elf, va_to_off(0x1ADB00), _j(load_va), 0, 0)
+
+    # Auto-load al arranque (hook en 0x1BDCB0, tras el bypass 0x1BDC7C -> b 0x1bdcb0)
+    # y auto-save tras cada cancion (hook en 0x19B0B0, fin del update de MRecord).
+    boot_load_va = mrec_end_va
+    boot_load_words = [
+        _jal(load_va), 0,
+        _jal(0x1BE9F0), _addiu(4, 0, 0xD),
+        _j(0x1BE970), 0,
+    ]
+    auto_save_va = boot_load_va + len(boot_load_words) * 4
+    auto_save_words = [
+        _addiu(29, 29, -0x10), _sd(31, 0x00, 29),
+        _jal(0x199290), 0,
+        _jal(save_va), 0,
+        _ld(31, 0x00, 29),
+        _jr_ra(), _addiu(29, 29, 0x10),
+    ]
+    mrec_total_end = auto_save_va + len(auto_save_words) * 4
+    assert mrec_total_end <= MREC_CAVE_END, (hex(mrec_total_end), hex(MREC_CAVE_END))
+    extra_mrec = struct.pack(f"<{len(boot_load_words)}I", *boot_load_words) \
+               + struct.pack(f"<{len(auto_save_words)}I", *auto_save_words)
+    elf[va_to_off(boot_load_va):va_to_off(boot_load_va) + len(extra_mrec)] = extra_mrec
+    struct.pack_into("<I", elf, va_to_off(0x1BDCB0), _j(boot_load_va))
+    struct.pack_into("<I", elf, va_to_off(0x1BDCB4), 0)
+    struct.pack_into("<I", elf, va_to_off(0x19B0B0), _jal(auto_save_va))
+    print(f"MRecord companion save instalado en PH1 {MREC_CAVE_VA:#x}..{mrec_total_end:#x}: "
+          f"save={save_va:#x} (0x1AD670), load={load_va:#x} (0x1ADB00), "
+          f"boot_load={boot_load_va:#x} (0x1BDCB0), auto_save={auto_save_va:#x} (0x19B0B0)")
+
     # 14e) desbloqueo por defecto: se marcan los 44 ids en el bitset de SaveData
     #      (0x2CB450/0x2CB454 = FFFFFFFF/0000FFFF) y en su copia shadow
     #      (0x2C25F0/0x2C25F4), porque 0x1B1C00 restaura save desde shadow.
     #      IMPORTANTE: los stubs se instalan en PH1 (0x6DC000, zona libre tras
     #      video_extra) y NO en 0x117E24..0x117EFC, que es la rama DMA CALL de
     #      los glifos Shift-JIS (0x1164C0 / VRAM 0x2460).
-    def _jal_u(va): return (0x03 << 26) | (va >> 2)
     unlock_cave_a = [
         0x27BDFFF0, 0xFFBF0000,          # addiu sp,-16 ; sd ra,0(sp)
         0x0C09246E, 0x00000000,          # jal 0x2491b8 (memset) ; nop
@@ -2777,7 +2936,7 @@ def main():
     struct.pack_into(f"<{len(unlock_cave_c)}I", elf, o_uc + (len(unlock_cave_a) + len(unlock_cave_b)) * 4, *unlock_cave_c)
 
     unlock_patch = [
-        _jal_u(UNLOCK_CAVE_B_VA),
+        _jal(UNLOCK_CAVE_B_VA),
         0x00000000,  # nop
         0x10000008,  # b 0x1b10a8
         0x00000000,  # nop
@@ -2790,10 +2949,10 @@ def main():
     struct.pack_into("<11I", elf, o, *unlock_patch)
     o = va_to_off(0x1BDE30)
     assert struct.unpack_from("<I", elf, o)[0] == 0x0C092466
-    struct.pack_into("<I", elf, o, _jal_u(UNLOCK_CAVE_C_VA))
+    struct.pack_into("<I", elf, o, _jal(UNLOCK_CAVE_C_VA))
     o = va_to_off(0x19B104)
     assert struct.unpack_from("<I", elf, o)[0] == 0x0C09246E
-    struct.pack_into("<I", elf, o, _jal_u(UNLOCK_CAVE_A_VA))
+    struct.pack_into("<I", elf, o, _jal(UNLOCK_CAVE_A_VA))
     # courses: FUN_00236ac0 (chequeo de desbloqueo de course) -> siempre 1
     o = va_to_off(0x236AC0)
     assert struct.unpack_from("<3I", elf, o) == (0x8F83A03C, 0x00041080, 0x00431021)
