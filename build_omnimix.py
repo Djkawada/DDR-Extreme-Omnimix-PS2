@@ -2705,11 +2705,14 @@ def main():
     SCE_MC_WRITE   = 0x111090
     SCE_MC_SYNC    = 0x111278
     MREC_SIZE      = 0x6900
+    SAVEDATA_VA    = 0x2C58A0
+    SAVEDATA_SIZE  = 0x8E58
 
     # Helpers MIPS minimos
     def _j(va): return (0x02 << 26) | (va >> 2)
     def _jal(va): return (0x03 << 26) | (va >> 2)
     def _lui(rt, imm): return (0x0F << 26) | (rt << 16) | (imm & 0xFFFF)
+    def _ori(rt, rs, imm): return (0x0D << 26) | (rs << 21) | (rt << 16) | (imm & 0xFFFF)
     def _addiu(rt, rs, imm): return (0x09 << 26) | (rs << 21) | (rt << 16) | (imm & 0xFFFF)
     def _lw(rt, off, rs): return (0x23 << 26) | (rs << 21) | (rt << 16) | (off & 0xFFFF)
     def _ld(rt, off, rs): return (0x37 << 26) | (rs << 21) | (rt << 16) | (off & 0xFFFF)
@@ -2793,6 +2796,23 @@ def main():
         emit(_jal(SCE_MC_WRITE if is_save else SCE_MC_READ)); emit(_addiu(6, 0, MREC_SIZE))
         emit(_move(4, 0)); emit(_addiu(5, 29, 0x0C)); emit(_addiu(6, 29, 0x10))
         emit(_jal(SCE_MC_SYNC)); emit(0)
+
+        # Tambien guardar/cargar SaveData (0x2C58A0, 0x8E58 B): opciones,
+        # records de courses Oni/Nonstop, high_score, etc.
+        emit(_move(4, 16))
+        for w in _la(5, SAVEDATA_VA): emit(w)
+        emit(_jal(SCE_MC_WRITE if is_save else SCE_MC_READ)); emit(_ori(6, 0, SAVEDATA_SIZE))
+        emit(_move(4, 0)); emit(_addiu(5, 29, 0x0C)); emit(_addiu(6, 29, 0x10))
+        emit(_jal(SCE_MC_SYNC)); emit(0)
+
+        if not is_save:
+            # Re-aplicar los 44 desbloqueos tras cargar SaveData
+            for w in _la(9, 0x2CB450): emit(w)
+            emit(_addiu(10, 0, -1)); emit(0xAD2A0000)
+            emit(_ori(10, 0, 0xFFFF)); emit(0xAD2A0004)
+            for w in _la(9, 0x2C25F0): emit(w)
+            emit(_addiu(10, 0, -1)); emit(0xAD2A0000)
+            emit(_ori(10, 0, 0xFFFF)); emit(0xAD2A0004)
 
         # sceMcClose(s0)
         emit(_jal(SCE_MC_CLOSE)); emit(_move(4, 16))
