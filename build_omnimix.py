@@ -2304,14 +2304,30 @@ def main():
                 arr2_hits += 1
     assert arr2_hits >= 20, arr2_hits
     # bucles de limpieza de los arrays (antes 0xFC = 252 -> 256 entradas;
-    # la cola desenrollada escribe 4 entradas extra tras el bucle)
+    # la cola desenrollada escribe 4 entradas extra tras el bucle).
+    # OJO: los bucles incrementan de 8 en 8, por lo que con slti 0x1FC la
+    # iteracion 0x1F8 se ejecuta y sale en 0x200 (512); por ello la cola
+    # desenrollada de 4 palabras se desborda 16 bytes sobre TCB_BLK_B
+    # (0x3F1010..0x3F101F, borrando B_NEW+0x0C) y tras TCB_BLK_B
+    # (0x3F2020..0x3F202F). Se mantienen los limites 0x1FC (cubren 0..511)
+    # y se anulan (NOP) los 8 sw $0 de cada cola desenrollada.
     for va in (0x11C940, 0x11C9E8):
         o = va_to_off(va)
         w = struct.unpack_from("<I", elf, o)[0]
         assert (w & 0xFFFF) == 0xFC, (hex(va), hex(w))
         patch_imm16(va, TCB_SLOT_CAP - 4)
+    for va in (
+        0x11C990, 0x11C998, 0x11C9A0, 0x11C9A4,
+        0x11C9A8, 0x11C9AC, 0x11C9B0, 0x11C9B4,
+        0x11CA38, 0x11CA3C, 0x11CA40, 0x11CA44,
+        0x11CA48, 0x11CA4C, 0x11CA50, 0x11CA54,
+    ):
+        o = va_to_off(va)
+        w = struct.unpack_from("<I", elf, o)[0]
+        assert (w >> 26) == 0x2B and ((w >> 16) & 0x1F) == 0, (hex(va), hex(w))
+        struct.pack_into("<I", elf, o, 0)
     print(f"TCB aux A/B: {A_OLD:#x}/{B_OLD:#x} -> {A_NEW:#x}/{B_NEW:#x} "
-          f"(cap={TCB_SLOT_CAP}, arr2_off={TCB_ARR2_OFF_NEW:#x}, hits={arr2_hits})")
+          f"(cap={TCB_SLOT_CAP}, arr2_off={TCB_ARR2_OFF_NEW:#x}, hits={arr2_hits}, tail NOPed)")
 
     font_init_base = TCB_FONT_VA - 0x4920
     tcb_ref_pairs = [
@@ -2347,6 +2363,15 @@ def main():
     # 0x11DC50: bases para escribir la tabla de fuentes en +0x4920/+0x4940
     patch_addr_pair(0x11DC74, 0x11DC84, font_init_base)
     patch_addr_pair(0x11DCAC, 0x11DCB4, font_init_base)
+    # 0x11DC50: 5 pares lui+sd que ponian a cero TCB_FONT_OLD[0..4]+0x20
+    for idx, (lui_va, sd_va) in enumerate([
+        (0x11DCA0, 0x11DCA4),
+        (0x11DC98, 0x11DC9C),
+        (0x11DC90, 0x11DC94),
+        (0x11DC80, 0x11DC88),
+        (0x11DC54, 0x11DC78),
+    ]):
+        patch_addr_pair(lui_va, sd_va, TCB_FONT_VA + 0x20 + idx * 0x48)
     # 0x11DD60: copia desde la tabla de fuentes (antes 0x52AEC0)
     patch_addr_pair(0x11DD68, 0x11DD70, TCB_FONT_VA)
     # 0x11D550: indice fuente = 0x104 + i -> 0x400 + i (ori)
@@ -2451,9 +2476,8 @@ def main():
     for va, old, new in (
         (0x117DF8, 0x92910002, 0x96910002),            # lbu s1,2(s4) -> lhu s1,2(s4)
         (0x117E04, 0x3090000F, 0x92900004),            # andi s0,a0,0xf -> lbu s0,4(s4)
-        (0x117E08, 0x000426FC, 0x00000000),            # dsll32 a0,a0,0x1b -> nop
-        (0x117E10, 0x000427FE, 0x00000000),            # dsrl32 a0,a0,0x1f -> nop
-        (0x117E1C, 0x10800038, 0x10000038),            # beqz a0 -> b 0x117f00
+        # NO tocar 0x117E08/0x117E10/0x117E1C ni 0x117E24..0x117EFC: esa rama
+        # emite el DMA CALL (0x1164A0) que sube los glifos Shift-JIS a VRAM 0x2460!
     ):
         o = va_to_off(va)
         w = struct.unpack_from("<I", elf, o)[0]
@@ -2707,23 +2731,10 @@ def main():
     # 14e) desbloqueo por defecto: se marcan los 44 ids en el bitset de SaveData
     #      (0x2CB450/0x2CB454 = FFFFFFFF/0000FFFF) y en su copia shadow
     #      (0x2C25F0/0x2C25F4), porque 0x1B1C00 restaura save desde shadow.
-    #      - Ruta de carga (0x1B107C): salta al stub B en 0x117E80 y conserva
-    #        el flag de estado 0x1ac=1.
-    #      - Save por defecto (0x19B0E0): su memset se redirige al stub A en
-    #        0x117E24 (zona muerta de 0x117D70), que hace memset y luego marca
-    #        ambos bitsets.
-    unlock_patch = [
-        0x0C045FA0,  # jal 0x117e80 (stub B)
-        0x00000000,  # nop
-        0x10000008,  # b 0x1b10a8
-        0x00000000,  # nop
-        0, 0, 0, 0, 0, 0, 0,
-    ]
-    o = va_to_off(0x1B107C)
-    old_unlock = struct.unpack_from("<7I", elf, o)
-    assert old_unlock[0] == 0x8C22B450 and old_unlock[1] == 0x30420001 \
-        and old_unlock[2] == 0x10400008, [hex(x) for x in old_unlock]
-    struct.pack_into("<11I", elf, o, *unlock_patch)
+    #      IMPORTANTE: los stubs se instalan en PH1 (0x6DC000, zona libre tras
+    #      video_extra) y NO en 0x117E24..0x117EFC, que es la rama DMA CALL de
+    #      los glifos Shift-JIS (0x1164C0 / VRAM 0x2460).
+    def _jal_u(va): return (0x03 << 26) | (va >> 2)
     unlock_cave_a = [
         0x27BDFFF0, 0xFFBF0000,          # addiu sp,-16 ; sd ra,0(sp)
         0x0C09246E, 0x00000000,          # jal 0x2491b8 (memset) ; nop
@@ -2743,34 +2754,51 @@ def main():
         0x8F828104, 0x24030001, 0xAC4301AC,  # lw v0,-0x7efc(gp); li v1,1; sw 0x1ac(v0)
         0x03E00008, 0x00000000,          # jr ra ; nop
     ]
-    o = va_to_off(0x117E24)
-    assert struct.unpack_from("<I", elf, o)[0] == 0x8EA45004
-    struct.pack_into(f"<{len(unlock_cave_a)}I", elf, o, *unlock_cave_a)
-    o_b = va_to_off(0x117E80)
-    assert o_b == va_to_off(0x117E24) + len(unlock_cave_a) * 4 + 16
-    struct.pack_into(f"<{len(unlock_cave_b)}I", elf, o_b, *unlock_cave_b)
-    # stub C: copia 0xF46C00 -> SaveData (0x1BDE30) y re-marca el bitset de save
+    # stub C: marca save + shadow ANTES de memcpy(0xF46C00, 0x2C58A0, 0x8E58)
     unlock_cave_c = [
         0x27BDFFF0, 0xFFBF0000,          # addiu sp,-16 ; sd ra,0(sp)
+        0x3C08002D, 0x2508B450,          # t0 = 0x2cb450 (preserva a0/a1/a2)
+        0x2409FFFF, 0xAD090000, 0x3409FFFF, 0xAD090004,
+        0x3C08002C, 0x250825F0,          # t0 = 0x2c25f0 (shadow)
+        0x2409FFFF, 0xAD090000, 0x3409FFFF, 0xAD090004,
         0x0C092466, 0x00000000,          # jal 0x249198 (memcpy) ; nop
-        0x3C02002D, 0x2442B450,          # save 0x2cb450
-        0x2403FFFF, 0xAC430000, 0x3403FFFF, 0xAC430004,
         0xDFBF0000, 0x03E00008, 0x27BD0010,
     ]
-    o_c = va_to_off(0x117EC4)
-    assert o_c == o_b + len(unlock_cave_b) * 4
-    struct.pack_into(f"<{len(unlock_cave_c)}I", elf, o_c, *unlock_cave_c)
+    UNLOCK_CAVE_A_VA = 0x6DC000
+    assert VIDEO_EXTRA_VA + len(extra_buf) <= UNLOCK_CAVE_A_VA
+    UNLOCK_CAVE_B_VA = UNLOCK_CAVE_A_VA + len(unlock_cave_a) * 4
+    UNLOCK_CAVE_C_VA = UNLOCK_CAVE_B_VA + len(unlock_cave_b) * 4
+    UNLOCK_END_VA = UNLOCK_CAVE_C_VA + len(unlock_cave_c) * 4
+    assert UNLOCK_END_VA <= LOAD_VA + BLOB_SIZE
+    o_uc = BLOB_FILE_OFF + (UNLOCK_CAVE_A_VA - LOAD_VA)
+    assert all(b == 0 for b in elf[o_uc:o_uc + (UNLOCK_END_VA - UNLOCK_CAVE_A_VA)])
+    struct.pack_into(f"<{len(unlock_cave_a)}I", elf, o_uc, *unlock_cave_a)
+    struct.pack_into(f"<{len(unlock_cave_b)}I", elf, o_uc + len(unlock_cave_a) * 4, *unlock_cave_b)
+    struct.pack_into(f"<{len(unlock_cave_c)}I", elf, o_uc + (len(unlock_cave_a) + len(unlock_cave_b)) * 4, *unlock_cave_c)
+
+    unlock_patch = [
+        _jal_u(UNLOCK_CAVE_B_VA),
+        0x00000000,  # nop
+        0x10000008,  # b 0x1b10a8
+        0x00000000,  # nop
+        0, 0, 0, 0, 0, 0, 0,
+    ]
+    o = va_to_off(0x1B107C)
+    old_unlock = struct.unpack_from("<7I", elf, o)
+    assert old_unlock[0] == 0x8C22B450 and old_unlock[1] == 0x30420001 \
+        and old_unlock[2] == 0x10400008, [hex(x) for x in old_unlock]
+    struct.pack_into("<11I", elf, o, *unlock_patch)
     o = va_to_off(0x1BDE30)
     assert struct.unpack_from("<I", elf, o)[0] == 0x0C092466
-    struct.pack_into("<I", elf, o, 0x0C045FB1)  # jal 0x117ec4
+    struct.pack_into("<I", elf, o, _jal_u(UNLOCK_CAVE_C_VA))
     o = va_to_off(0x19B104)
     assert struct.unpack_from("<I", elf, o)[0] == 0x0C09246E
-    struct.pack_into("<I", elf, o, 0x0C045F89)  # jal 0x117e24
+    struct.pack_into("<I", elf, o, _jal_u(UNLOCK_CAVE_A_VA))
     # courses: FUN_00236ac0 (chequeo de desbloqueo de course) -> siempre 1
     o = va_to_off(0x236AC0)
     assert struct.unpack_from("<3I", elf, o) == (0x8F83A03C, 0x00041080, 0x00431021)
     struct.pack_into("<3I", elf, o, 0x24020001, 0x03E00008, 0x00000000)
-    print("desbloqueo por defecto: bitset SaveData+0x5bb0/shadow = 44 ids activos; courses siempre disponibles")
+    print(f"desbloqueo por defecto en PH1 ({UNLOCK_CAVE_A_VA:#x}..{UNLOCK_END_VA:#x}): bitset SaveData+0x5bb0/shadow = 44 ids activos; 0x117E24..0x117EFC intacto")
 
     print(f"ELF parcheado; tables: meta={META_VA:#x} preview={PREVIEW_VA:#x} "
           f"audio={AUDIO_VA:#x} bg={BG_VA:#x} synth={SYNTH_VA:#x} ordered={ORDERED_VA:#x}")
