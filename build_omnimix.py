@@ -2728,12 +2728,13 @@ def main():
     struct.pack_into(f"<{len(badge_cave)}I", elf, o_cave, *badge_cave)
     print(f"badge permanente de ordenacion instalado en {BADGE_CAVE_VA:#x} ({len(badge_cave)*4} B), hook {BADGE_HOOK_VA:#x}")
 
-    # 11i) PROTOTIPO (rama feat/mrecord-save): persistencia de MRecord
-    #      (0x3E58F0, 0x6900 B) en archivo companero /BISLPM-65358omni/mrecord.bin
-    #      usando libmc 2.5 (sin tocar BISLPM-65358system ni los 11 sitios 0x8E58).
-    #      Se instala en el hueco muerto 0x1696E4..0x1699EF (tras badge cave).
-    MREC_CAVE_VA = 0x1696E4
-    MREC_CAVE_END = 0x1699F0
+    # 11i) Persistencia de MRecord (0x3E58F0, 0x6900 B) en archivo companero
+    #      /BISLPM-65358omni/mrecord.bin usando libmc 2.5 (sin tocar
+    #      BISLPM-65358system ni los 11 sitios 0x8E58).
+    #      Instalado en PH1 (0x6DC100.., tras unlock_cave_a/b/c).
+    #      OJO: 0x1AD670 = SAVE (ctx gp-0x7E48), 0x1ADB00 = LOAD (ctx gp-0x7E44).
+    MREC_CAVE_VA = 0x6DC100
+    MREC_CAVE_END = 0x6E0000
     SCE_MC_GETINFO = 0x1113B0
     SCE_MC_OPEN    = 0x110BF8
     SCE_MC_MKDIR   = 0x110D20
@@ -2744,12 +2745,11 @@ def main():
     MREC_SIZE      = 0x6900
 
     # Helpers MIPS minimos
+    def _j(va): return (0x02 << 26) | (va >> 2)
     def _jal(va): return (0x03 << 26) | (va >> 2)
     def _lui(rt, imm): return (0x0F << 26) | (rt << 16) | (imm & 0xFFFF)
-    def _ori(rt, rs, imm): return (0x0D << 26) | (rs << 21) | (rt << 16) | (imm & 0xFFFF)
     def _addiu(rt, rs, imm): return (0x09 << 26) | (rs << 21) | (rt << 16) | (imm & 0xFFFF)
     def _lw(rt, off, rs): return (0x23 << 26) | (rs << 21) | (rt << 16) | (off & 0xFFFF)
-    def _sw(rt, off, rs): return (0x2B << 26) | (rs << 21) | (rt << 16) | (off & 0xFFFF)
     def _ld(rt, off, rs): return (0x37 << 26) | (rs << 21) | (rt << 16) | (off & 0xFFFF)
     def _sd(rt, off, rs): return (0x3F << 26) | (rs << 21) | (rt << 16) | (off & 0xFFFF)
     def _slti(rt, rs, imm): return (0x0A << 26) | (rs << 21) | (rt << 16) | (imm & 0xFFFF)
@@ -2775,9 +2775,7 @@ def main():
     # Registros: sp=29, ra=31, s0=16, v0=2, v1=3, a0=4, a1=5, a2=6, a3=7, t0=8, zero=0
     # Frame 0x30: 0x00=type, 0x04=free, 0x08=fmt, 0x0C=cmd, 0x10=res, 0x20=s0, 0x28=ra
     def _build_mrec_fn(fn_va, is_save):
-        words = []
-        labels = {}
-        patches = []
+        words, labels, patches = [], {}, []
         def pc(): return fn_va + len(words) * 4
         def emit(w): words.append(w)
         def label(name): labels[name] = pc()
@@ -2785,96 +2783,71 @@ def main():
             patches.append((len(words), kind, r1, r2, target))
             emit(0)
 
-        # Prologue
         emit(_addiu(29, 29, -0x30))
         emit(_sd(31, 0x28, 29))
         emit(_sd(16, 0x20, 29))
 
-        # sceMcGetInfo(0, 0, sp+0x00, sp+0x04, sp+0x08)
-        emit(_move(4, 0))
-        emit(_move(5, 0))
-        emit(_addiu(6, 29, 0x00))
-        emit(_addiu(7, 29, 0x04))
-        emit(_addiu(8, 29, 0x08))
-        emit(_jal(SCE_MC_GETINFO))
-        emit(0)
-        br("bltz", 2, 0, "done")
-        emit(0)
-        # sceMcSync(0, sp+0x0C, sp+0x10)
-        emit(_move(4, 0))
-        emit(_addiu(5, 29, 0x0C))
-        emit(_addiu(6, 29, 0x10))
-        emit(_jal(SCE_MC_SYNC))
-        emit(0)
-        # if res < -1 -> done
-        emit(_lw(2, 0x10, 29))
-        emit(_slti(3, 2, -1))
-        br("bne", 3, 0, "done")
-        emit(0)
-        # if type != 2 -> done
-        emit(_lw(2, 0x00, 29))
-        emit(_addiu(3, 0, 2))
-        br("bne", 2, 3, "done")
-        emit(0)
-        # if fmt == 0 -> done
+        # Drenar cualquier comando libmc async pendiente antes de sceMcGetInfo
+        emit(_move(4, 0)); emit(_addiu(5, 29, 0x0C)); emit(_addiu(6, 29, 0x10))
+        emit(_jal(SCE_MC_SYNC)); emit(0)
+
+        # sceMcGetInfo(0, 0, &type, &free, &fmt)
+        emit(_move(4, 0)); emit(_move(5, 0))
+        emit(_addiu(6, 29, 0x00)); emit(_addiu(7, 29, 0x04)); emit(_addiu(8, 29, 0x08))
+        emit(_jal(SCE_MC_GETINFO)); emit(0)
+        br("bltz", 2, 0, "done"); emit(0)
+        emit(_move(4, 0)); emit(_addiu(5, 29, 0x0C)); emit(_addiu(6, 29, 0x10))
+        emit(_jal(SCE_MC_SYNC)); emit(0)
+        # if res < -1 || type != 2 || fmt == 0 -> done
+        emit(_lw(2, 0x10, 29)); emit(_slti(3, 2, -1))
+        br("bne", 3, 0, "done"); emit(0)
+        emit(_lw(2, 0x00, 29)); emit(_addiu(3, 0, 2))
+        br("bne", 2, 3, "done"); emit(0)
         emit(_lw(2, 0x08, 29))
-        br("beq", 2, 0, "done")
-        emit(0)
+        br("beq", 2, 0, "done"); emit(0)
 
         if is_save:
-            # sceMcMkdir(0, 0, dir_va) — ignore error if already exists
-            emit(_move(4, 0))
-            emit(_move(5, 0))
+            emit(_move(4, 0)); emit(_move(5, 0))
             for w in _la(6, dir_va): emit(w)
-            emit(_jal(SCE_MC_MKDIR))
-            emit(0)
-            br("bltz", 2, 0, "skip_mkdir_sync")
-            emit(0)
-            emit(_move(4, 0))
-            emit(_addiu(5, 29, 0x0C))
-            emit(_addiu(6, 29, 0x10))
-            emit(_jal(SCE_MC_SYNC))
-            emit(0)
+            emit(_jal(SCE_MC_MKDIR)); emit(0)
+            br("bltz", 2, 0, "skip_mkdir_sync"); emit(0)
+            emit(_move(4, 0)); emit(_addiu(5, 29, 0x0C)); emit(_addiu(6, 29, 0x10))
+            emit(_jal(SCE_MC_SYNC)); emit(0)
             label("skip_mkdir_sync")
 
-        # sceMcOpen(0, 0, file_va, mode)  (1=RDONLY, 0x602=WRONLY|CREAT|TRUNC)
-        emit(_move(4, 0))
-        emit(_move(5, 0))
+        # sceMcOpen(0, 0, file_va, mode)  (1=RDONLY, 0x202=WRONLY|CREAT)
+        emit(_move(4, 0)); emit(_move(5, 0))
         for w in _la(6, file_va): emit(w)
-        emit(_jal(SCE_MC_OPEN))
-        emit(_addiu(7, 0, 0x602 if is_save else 1))
-        br("bltz", 2, 0, "done")
-        emit(0)
-        emit(_move(4, 0))
-        emit(_addiu(5, 29, 0x0C))
-        emit(_addiu(6, 29, 0x10))
-        emit(_jal(SCE_MC_SYNC))
-        emit(0)
+        emit(_jal(SCE_MC_OPEN)); emit(_addiu(7, 0, 0x202 if is_save else 1))
+        br("bltz", 2, 0, "done"); emit(0)
+        emit(_move(4, 0)); emit(_addiu(5, 29, 0x0C)); emit(_addiu(6, 29, 0x10))
+        emit(_jal(SCE_MC_SYNC)); emit(0)
         emit(_lw(16, 0x10, 29))      # s0 = fd
-        br("bltz", 16, 0, "done")
-        emit(0)
+        br("bltz", 16, 0, "done"); emit(0)
 
         # sceMcWrite / sceMcRead (s0, REC_NEW_BASE, 0x6900)
         emit(_move(4, 16))
         for w in _la(5, REC_NEW_BASE): emit(w)
-        emit(_jal(SCE_MC_WRITE if is_save else SCE_MC_READ))
-        emit(_addiu(6, 0, MREC_SIZE))
-        emit(_move(4, 0))
-        emit(_addiu(5, 29, 0x0C))
-        emit(_addiu(6, 29, 0x10))
-        emit(_jal(SCE_MC_SYNC))
-        emit(0)
+        emit(_jal(SCE_MC_WRITE if is_save else SCE_MC_READ)); emit(_addiu(6, 0, MREC_SIZE))
+        emit(_move(4, 0)); emit(_addiu(5, 29, 0x0C)); emit(_addiu(6, 29, 0x10))
+        emit(_jal(SCE_MC_SYNC)); emit(0)
 
         # sceMcClose(s0)
-        emit(_jal(SCE_MC_CLOSE))
-        emit(_move(4, 16))
-        emit(_move(4, 0))
-        emit(_addiu(5, 29, 0x0C))
-        emit(_addiu(6, 29, 0x10))
-        emit(_jal(SCE_MC_SYNC))
-        emit(0)
+        emit(_jal(SCE_MC_CLOSE)); emit(_move(4, 16))
+        emit(_move(4, 0)); emit(_addiu(5, 29, 0x0C)); emit(_addiu(6, 29, 0x10))
+        emit(_jal(SCE_MC_SYNC)); emit(0)
 
-        # done: return 1 (matches stubbed 0x1AD670 / 0x1ADB00)
+        # Marcar exito en ctx->0x5C (0x1AD670=SAVE uses gp-0x7E48; 0x1ADB00=LOAD uses gp-0x7E44)
+        if is_save:
+            emit(0x8F8381B8)  # lw v1, -0x7e48(gp)
+            emit(0x24020001)  # addiu v0, zero, 1
+            emit(0xAC62005C)  # sw v0, 0x5c(v1)
+        else:
+            emit(0x8F8381BC)  # lw v1, -0x7e44(gp)
+            emit(0x24020001)  # addiu v0, zero, 1
+            emit(0xAC62005C)  # sw v0, 0x5c(v1)
+            emit(0xAC600058)  # sw zero, 0x58(v1)
+
         label("done")
         emit(_addiu(2, 0, 1))
         emit(_ld(31, 0x28, 29))
@@ -2898,16 +2871,13 @@ def main():
 
     o_mrec = va_to_off(MREC_CAVE_VA)
     blob = dir_str + file_str + struct.pack(f"<{len(load_words)}I", *load_words) + struct.pack(f"<{len(save_words)}I", *save_words)
+    assert all(b == 0 for b in elf[o_mrec:o_mrec + len(blob)])
     elf[o_mrec:o_mrec + len(blob)] = blob
 
-    # Hook 0x1B1128 (jal 0x1AD670 -> jal load_va) y 0x1B0FE8 (jal 0x1ADB00 -> jal save_va)
-    o_load_hook = va_to_off(0x1B1128)
-    assert struct.unpack_from("<I", elf, o_load_hook)[0] == 0x0C06B59C
-    struct.pack_into("<I", elf, o_load_hook, _jal(load_va))
-    o_save_hook = va_to_off(0x1B0FE8)
-    assert struct.unpack_from("<I", elf, o_save_hook)[0] == 0x0C06B6C0
-    struct.pack_into("<I", elf, o_save_hook, _jal(save_va))
-    print(f"MRecord companion save instalado en {MREC_CAVE_VA:#x}..{mrec_end_va:#x} ({len(blob)} B): load={load_va:#x}, save={save_va:#x}")
+    # Redirigir 0x1AD670 (SAVE) -> save_va y 0x1ADB00 (LOAD) -> load_va
+    struct.pack_into("<III", elf, va_to_off(0x1AD670), _j(save_va), 0, 0)
+    struct.pack_into("<III", elf, va_to_off(0x1ADB00), _j(load_va), 0, 0)
+    print(f"MRecord companion save instalado en PH1 {MREC_CAVE_VA:#x}..{mrec_end_va:#x} ({len(blob)} B): save={save_va:#x} (0x1AD670), load={load_va:#x} (0x1ADB00)")
 
     # 14e) desbloqueo por defecto: se marcan los 44 ids en el bitset de SaveData
     #      (0x2CB450/0x2CB454 = FFFFFFFF/0000FFFF) y en su copia shadow
