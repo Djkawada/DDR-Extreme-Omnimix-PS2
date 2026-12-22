@@ -2389,56 +2389,18 @@ def main():
     print(f"TCB slots: {TCB_SLOT_OLD:#x} (260) -> {TCB_SLOT_VA:#x} (cap={TCB_SLOT_CAP}); "
           f"fuentes {TCB_FONT_OLD:#x} -> {TCB_FONT_VA:#x}")
 
-    # 11b) presentacion arcade: sin records personales ni "It's a New Record!"
-    #      - Select Music: se oculta el icono de record/rango por fila sin
-    #        dejar el sprite sin inicializar (si se salta la llamada, el slot
-    #        conserva textura/UV viejos y produce artefactos). Se mantienen las
-    #        llamadas FUN_00126f10/FUN_00126cc0 y se pone su rectangulo final a
-    #        ancho 0 y alto 0: 0x164934 (alto, t1=s5) -> addiu t1,zero,0 y
-    #        0x164994 (ancho, t0=0x24) -> addiu t0,zero,0.
-    #      - Resultado: se eliminan las dos llamadas que dibujan el texto
-    #        "It's a New Record!" (jal FUN_0014e270 en 0x1486D4 y 0x14B220).
-    #      - Anunciador (FUN_00147770, modo 0): se salta la rama de nuevo record
-    #        (0x147AB8 -> salto incondicional a la seleccion por rango 0x147B50)
-    #        y se anula el override de voz 0x118 (0x147C94 -> nop). Asi el
-    #        anunciador usa las lineas de voz por calificacion/rango existentes.
-    o = va_to_off(0x164934)
-    assert struct.unpack_from("<I", elf, o)[0] == 0x02A0482D
-    struct.pack_into("<I", elf, o, 0x24090000)       # alto 0 del icono record (t1=0)
-    o = va_to_off(0x164994)
-    assert struct.unpack_from("<I", elf, o)[0] == 0x24080024
-    struct.pack_into("<I", elf, o, 0x24080000)       # ancho 0 del icono record (t0=0)
-    for va_u in (0x1486D4, 0x14B220):
-        o = va_to_off(va_u)
-        w = struct.unpack_from("<I", elf, o)[0]
-        assert w == 0x0C05389C, (hex(va_u), hex(w))
-        struct.pack_into("<I", elf, o, 0)
-    o = va_to_off(0x147AB8)
-    assert struct.unpack_from("<I", elf, o)[0] == 0x10E00025
-    struct.pack_into("<I", elf, o, 0x10000025)       # beq zero,zero,0x147b50
-    o = va_to_off(0x147ABC)
-    assert struct.unpack_from("<I", elf, o)[0] == 0x3C020028
-    struct.pack_into("<I", elf, o, 0)                # nop (delay slot)
-    o = va_to_off(0x147C94)
-    assert struct.unpack_from("<I", elf, o)[0] == 0x24060118
-    struct.pack_into("<I", elf, o, 0)                # sin override voz 0x118
-    #      - Select Music: se elimina la barra de record/mejor puntuacion por
-    #        jugador ("1P ....." / "2P .....") que se dibuja sobre la rueda.
-    #        FUN_00169e00 (llamada desde FUN_001603d0 en 0x16054C) dibuja la
-    #        barra TCB 0x3B (176x24) y 10 glifos de 16x16 con el score del
-    #        cache (W+0x1398). FUN_001699f0 (0x160638) hace lo mismo en el modo
-    #        alternativo. Ambas devuelven param_3 (indice de sprite, a2) sin
-    #        dibujar: jr ra; addu v0,a2,zero.
-    #      - Select Music: se eliminan los 5 indicadores de dificultades
-    #        disponibles (iconos de colores 習/初/中/上/激 sobre la caja
-    #        STAGE/SPEED): los dibuja FUN_001695b0 (llamada en 0x15FFA0 desde
-    #        FUN_0015fd70) con FUN_001199c0. Se neutraliza devolviendo param_3.
-    for va_u, w_orig in ((0x1695B0, 0x27BDFEB0), (0x1699F0, 0x27BDFF20), (0x169E00, 0x27BDFF30)):
-        o = va_to_off(va_u)
-        assert struct.unpack_from("<I", elf, o)[0] == w_orig, (hex(va_u), hex(struct.unpack_from("<I", elf, o)[0]))
-        struct.pack_into("<I", elf, o, 0x03E00008)       # jr ra
-        struct.pack_into("<I", elf, o + 4, 0x00C01021)   # addu v0,a2,zero
-    print("UI/announcer arcade: icono record oculto, sin barra score/record, sin indicadores de dificultad, sin texto New Record, voz por rango")
+    # 11b) UI de records REACTIVADA (rama feat/mrecord-save):
+    #      Se mantienen activos el icono de record/rango en Select Music
+    #      (0x164934/0x164994), las barras de mejor puntuacion 1P/2P
+    #      (0x1699F0/0x169E00), el texto "It's a New Record!" (0x1486D4/0x14B220)
+    #      y la voz del anunciador (0x147AB8/0x147ABC/0x147C94).
+    #      Se mantiene neutralizada FUN_001695b0 (0x1695B0) porque su cuerpo
+    #      en 0x1695B8 aloja el cave del badge permanente de ordenacion.
+    o = va_to_off(0x1695B0)
+    assert struct.unpack_from("<I", elf, o)[0] == 0x27BDFEB0, hex(struct.unpack_from("<I", elf, o)[0])
+    struct.pack_into("<I", elf, o, 0x03E00008)       # jr ra
+    struct.pack_into("<I", elf, o + 4, 0x00C01021)   # addu v0,a2,zero
+    print("UI de records reactivada (icono/barras/New Record/anunciador); 0x1695B0 sigue reservado para badge de ordenacion")
 
     # 14c) el TCB de UI 88x72 que devuelve FUN_001af6b0 (puntero 0x67f770) se
     #      registraba con id fijo 0xf4 (244) en 0x147754 y 0x17fd1c. Al ampliar
@@ -2877,7 +2839,34 @@ def main():
     # Redirigir 0x1AD670 (SAVE) -> save_va y 0x1ADB00 (LOAD) -> load_va
     struct.pack_into("<III", elf, va_to_off(0x1AD670), _j(save_va), 0, 0)
     struct.pack_into("<III", elf, va_to_off(0x1ADB00), _j(load_va), 0, 0)
-    print(f"MRecord companion save instalado en PH1 {MREC_CAVE_VA:#x}..{mrec_end_va:#x} ({len(blob)} B): save={save_va:#x} (0x1AD670), load={load_va:#x} (0x1ADB00)")
+
+    # Auto-load al arranque (hook en 0x1BDCB0, tras el bypass 0x1BDC7C -> b 0x1bdcb0)
+    # y auto-save tras cada cancion (hook en 0x19B0B0, fin del update de MRecord).
+    boot_load_va = mrec_end_va
+    boot_load_words = [
+        _jal(load_va), 0,
+        _jal(0x1BE9F0), _addiu(4, 0, 0xD),
+        _j(0x1BE970), 0,
+    ]
+    auto_save_va = boot_load_va + len(boot_load_words) * 4
+    auto_save_words = [
+        _addiu(29, 29, -0x10), _sd(31, 0x00, 29),
+        _jal(0x199290), 0,
+        _jal(save_va), 0,
+        _ld(31, 0x00, 29),
+        _jr_ra(), _addiu(29, 29, 0x10),
+    ]
+    mrec_total_end = auto_save_va + len(auto_save_words) * 4
+    assert mrec_total_end <= MREC_CAVE_END, (hex(mrec_total_end), hex(MREC_CAVE_END))
+    extra_mrec = struct.pack(f"<{len(boot_load_words)}I", *boot_load_words) \
+               + struct.pack(f"<{len(auto_save_words)}I", *auto_save_words)
+    elf[va_to_off(boot_load_va):va_to_off(boot_load_va) + len(extra_mrec)] = extra_mrec
+    struct.pack_into("<I", elf, va_to_off(0x1BDCB0), _j(boot_load_va))
+    struct.pack_into("<I", elf, va_to_off(0x1BDCB4), 0)
+    struct.pack_into("<I", elf, va_to_off(0x19B0B0), _jal(auto_save_va))
+    print(f"MRecord companion save instalado en PH1 {MREC_CAVE_VA:#x}..{mrec_total_end:#x}: "
+          f"save={save_va:#x} (0x1AD670), load={load_va:#x} (0x1ADB00), "
+          f"boot_load={boot_load_va:#x} (0x1BDCB0), auto_save={auto_save_va:#x} (0x19B0B0)")
 
     # 14e) desbloqueo por defecto: se marcan los 44 ids en el bitset de SaveData
     #      (0x2CB450/0x2CB454 = FFFFFFFF/0000FFFF) y en su copia shadow
