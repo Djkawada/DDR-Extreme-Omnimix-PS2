@@ -46,8 +46,9 @@ Cycle through all 4 sort modes on the fly with **Start (hold)** or **Cross (`X`)
    Renamed from `DDR_EXTREME_189.iso` to **`DDR_EXTREME_OMNIMIX.iso`**.
 6. **Difficulty sort (`SORT FEET`), clean filters & permanent sort badge** *(detailed above)*  
    Code cave `0x1695B8` hooked at `0x15FFA0` using native sprite table `570[34]` slot `0x3B`.
-7. **Background video cache fix (from upstream `65f8d7b`)**  
-   Expands the video cache from 6 to **10 slots** (`PH1 0x6DF000..0x6DF33F`, extra buffers at `0x1660000`, `0x1760000`, `0x1CF0000`, `0x1DE0000`) and disables the `0x55` loop expansion at `0x12F218` to prevent freezes/crashes on *Cow Girl*, *Telephone Operator*, and *Dive*.
+7. **Background video cache & IPU IDEC hang fixes (from upstream `65f8d7b`, `5cdd940`)**  
+   - Expands the video cache from 6 to **10 slots** (`PH1 0x6DF000..0x6DF33F`, extra buffers at `0x1660000`, `0x1760000`, `0x1CF0000`, `0x1DE0000`) and disables the `0x55` loop expansion at `0x12F218` to prevent freezes/crashes on *Cow Girl*, *Telephone Operator*, and *Dive*.
+   - Adds an IPU IDEC wait timeout stub in `PH1 0x6DF400` (`0x114950: jal 0x6DF400`) to prevent hangs on *Telephone Operator* under affected PCSX2 builds (no effect on real PS2 hardware).
 
 ## Requirements
 
@@ -94,45 +95,3 @@ python3 build_omnimix.py \
 - This repository **does not include any ISO, audio, image, video, or chart from the original games**.
 - You must supply your own legally obtained disc dumps.
 - The builder code is distributed under the **MIT** license (see `LICENSE`).
-DDR_EXTREME_OMNIMIX_BUILDER\
-  build_omnimix.py        main program (CLI)
-  crear_iso.bat           Windows launcher
-  requirements.txt        dependencies (capstone, numpy, pillow)
-  README.md
-  assets\arcade\          (optional) README + your 4 arcade sheet PNGs
-  ddromnimix\             library for reading/writing ISOs, charts, audio, and TCB
-  data\audio\             preview/SVAG maps and DDRMAX SD entries
-  data\plan\              plan of the 78 songs, difficulties, and ratings
-```
-
-## Troubleshooting
-
-- **"No se ha encontrado Python" (Python not found)**: install Python 3.10 or higher and check
-  "Add Python to PATH".
-- **`ModuleNotFoundError`**: run `python -m pip install -r requirements.txt`.
-- **"ISO incorrecta" (Incorrect ISO)**: make sure you are using the indicated JP PS2 versions; the
-  application reports which game was detected instead.
-- **"falta espacio libre" (insufficient free space)**: free up at least ~2 GB on the output disk.
-- **`--debug`**: add this option to see the full traceback of any error.
-
-## License
-
-The code of this builder is distributed under the **MIT** license (see `LICENSE`).
-The original ISOs, the generated ISO, and optional assets added by the
-user are not part of this license or the repository.
-
-## Note on scope
-
-This builder reproduces the validated **189-song** project. Compared to
-DDR EXTREME arcade (240 songs) 62 songs are missing; their inventory and
-location in other releases (DDRMAX USA, DDRMAX2 USA, Dancing Stage MegaMix,
-Dancing Stage Fever, and DDR Party Collection) is documented separately in
-`CANCIONES_FALTANTES_DDR_EXTREME.txt` of the research project and is not
-part of this build.
-
-Full transparency: This project was built with the help of AI. 
-I’m not a coder, just a guy who used to dream about something 
-like this while playing DDR with his friends 20 years ago.
-
-# DDR-Extreme-Omnimix-PS2
->>>>>>> 65f8d7b (Fix video cache: 10 slots, linear timeline, stubs 6..9)

@@ -1824,6 +1824,33 @@ def main():
     for i, st in enumerate((slot_stub_load, slot_stub_buf1, slot_stub_buf2, slot_stub_init)):
         assert len(st) * 4 <= 0x100
         put_va(VIDEO_SLOT_STUB_VA + i * 0x100, b"".join(struct.pack("<I", w) for w in st))
+    # 5b4b) Espera de IDEC (0x114950 -> 0x114740): PCSX2 1e4f91a (y versiones
+    # previas al commit 3ca4302b, 2026-12-13) deja el IDEC colgado en su check
+    # "IPU0 isn't ready for data" cuando el slice tiene un MBA stray antes del
+    # start code y el DMA ipu0 ya termino (qwc=0). El silicio real ve un
+    # macroblock_type invalido, pone ECD y termina el comando. Workaround:
+    # esperar BUSY con timeout (~4 ms); si sigue ocupado, escribir IPU_CMD=
+    # 0x40000020 (FDEC skip 32, el mismo comando que usa el camino normal al
+    # volver de 0x114958) para reemplazar el IDEC atascado y esperar su fin.
+    # En hardware el IDEC legitimo termina en <1 ms y nunca entra al timeout.
+    # El stub usa solo t0-t3 (caller-saved); conserva s-regs y sp.
+    video_idec_wait_stub = [
+        0x3C081000, 0x35082010,  # lui/ori t0, 0x10002010 (IPU_CTRL)
+        0x3C091000, 0x35292000,  # lui/ori t1, 0x10002000 (IPU_CMD)
+        0x3C0A0004,              # lui t2, 4 -> 0x00040000 iteraciones
+        0x8D0B0000,              # loop: lw t3, 0(t0)
+        0x0561000A, 0x00000000,  # bgez t3, done ; nop
+        0x254AFFFF,              # addiu t2, t2, -1
+        0x1540FFFB, 0x00000000,  # bne t2, zero, loop ; nop
+        0x3C0B4000, 0x356B0020,  # lui/ori t3, 0x40000020 (FDEC skip 32)
+        0xAD2B0000,              # sw t3, 0(t1) -> IPU_CMD
+        0x8D0B0000,              # wait2: lw t3, 0(t0)
+        0x0560FFFE, 0x00000000,  # bltz t3, wait2 ; nop
+        0x03E00008, 0x00000000,  # done: jr ra ; nop
+    ]
+    assert len(video_idec_wait_stub) * 4 <= 0x100
+    put_va(VIDEO_SLOT_STUB_VA + 0x400,
+           b"".join(struct.pack("<I", w) for w in video_idec_wait_stub))
     print(f"tablas de video en PH1: extra={len(extra_buf)} B, frame_tbl={new_frame_table_va:#x}, "
           f"main_names={new_main_table_va:#x}, ps_names={new_ps_table_va:#x}, "
           f"total_videos={total_videos}, ps_total={new_ps_total}")
@@ -2017,6 +2044,9 @@ def main():
     struct.pack_into("<I", elf, va_to_off(0x1AD030), 0x00402021)  # move a0,v0
     assert struct.unpack_from("<I", elf, va_to_off(0x1AD344))[0] == 0x03E00008
     patch_j_word(0x1AD344, 0x6DF300)  # init slots 6..9 tras 0x1ad100
+    # espera de IDEC en 0x114740: jal 0x103aa0 -> stub con timeout/recuperacion
+    assert struct.unpack_from("<I", elf, va_to_off(0x114950))[0] == 0x0C040EA8
+    set_jal(0x114950, VIDEO_SLOT_STUB_VA + 0x400)
     print(f"cache de videos: 10 slots (campos manager +0x30: {shifted} accesos; "
           f"buffers extra 0x1660000/0x1760000/0x1cf0000/0x1de0000)")
 
