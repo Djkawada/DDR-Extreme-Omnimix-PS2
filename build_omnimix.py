@@ -1309,7 +1309,7 @@ def main():
         h = g_m2.read_filedata(ent.offset, 16)
         if struct.unpack_from("<I", h, 0)[0] != 672 or h[4:13] != b"FrameInfo":
             raise RuntimeError(f"video MAX2 {name!r} id {ent.id} no es FrameInfo: {h[:16].hex()}")
-        if ent.size > 0x100000:
+        if ent.size > 0xEF800:
             raise RuntimeError(f"video {name!r} demasiado grande para slot: {ent.size:#x}")
     print(f"videos nuevos: {len(video_plan)} (ps={len(new_ps_names)}, main={len(new_main_names)}), "
           f"tabla total={total_videos}")
@@ -1771,6 +1771,59 @@ def main():
     new_main_table_va = extra_alloc(b"".join(struct.pack("<I", x) for x in new_main_ptrs), 4)
     put_va(VIDEO_EXTRA_VA, bytes(extra_buf))
     assert VIDEO_EXTRA_VA + len(extra_buf) <= LOAD_VA + BLOB_SIZE
+    # 5b4) Cache de videos de fondo: EXTREME tiene 6 slots de 1 MiB en
+    # base+0x600000; los scripts MAX/MAX2 usan hasta 14 clips distintos.
+    # Se amplia a 10 slots: los descriptores 6..9 ocupan manager+0x4c..+0x7b
+    # y todos los campos del manager desde el viejo +0x4c (a1/a2, struct,
+    # +0x74..+0x9c) se desplazan +0x30 (a +0x7c..+0xcc); el manager reserva
+    # 0x6000d0 bytes en vez de 0x6000a0. Buffers extra:
+    # slot6=0x1660000, slot7=0x1760000, slot8=0x1cf0000, slot9=0x1de0000
+    # (tamano maximo de video <= 0xef800 < 0xf0000). Stubs en PH1 (0x6DF000..).
+    # OJO: STUB_INIT corre en el epilogo de 0x1ad100 y debe conservar v0
+    # (=0x6000d0, tamano del bloque video que el llamador 0x12f7dc redondea
+    # para avanzar el puntero global 0x65615c); se usa t0 en lugar de v0.
+    # Tampoco se toca 0x1acbbc: alli sltiu v1,6 es el limite de la tabla
+    # de saltos del FSM (estados 0..5), no un bucle de slots.
+    VIDEO_SLOT_STUB_VA = 0x6DF000
+    assert VIDEO_EXTRA_VA + len(extra_buf) <= VIDEO_SLOT_STUB_VA
+    # Cada stub vive en su propia VA alineada a 0x100: los call sites
+    # parcheados llaman a 0x6DF000 (LOAD), 0x6DF100 (BUF1), 0x6DF200 (BUF2)
+    # y 0x6DF300 (INIT). No concatenar: dejaria los demas en direcciones
+    # equivocadas. Palabras generadas/verificadas con work/analysis/gen_stubs.py
+    slot_stub_load = [
+        0x2A010006, 0x14200019, 0x00000000, 0x24010006, 0x1201000C, 0x00000000,
+        0x24010007, 0x1201000C, 0x00000000, 0x24010008, 0x1201000C, 0x00000000,
+        0x24010009, 0x1201000C, 0x00000000, 0x1000000B, 0x00000000, 0x3C050166,
+        0x10000008, 0x00000000, 0x3C050176, 0x10000005, 0x00000000, 0x3C0501CF,
+        0x10000002, 0x00000000, 0x3C0501DE, 0x08044A98, 0x00000000,
+    ]
+    slot_stub_buf1 = [
+        0x28810006, 0x1420001B, 0x00000000, 0x24010006, 0x1081000C, 0x00000000,
+        0x24010007, 0x1081000C, 0x00000000, 0x24010008, 0x1081000C, 0x00000000,
+        0x24010009, 0x1081000C, 0x00000000, 0x1000000D, 0x00000000, 0x3C020166,
+        0x03E00008, 0x00000000, 0x3C020176, 0x03E00008, 0x00000000, 0x3C0201CF,
+        0x03E00008, 0x00000000, 0x3C0201DE, 0x03E00008, 0x00000000, 0x00041500,
+        0x00621021, 0x03E00008, 0x00000000,
+    ]
+    # OJO: en BUF2 small hay que hacer sll v1,a0,0x14 (00041D00) y luego
+    # addu v0,v0,v1, porque v0 trae la base del arena (00041500 pisaria v0).
+    slot_stub_buf2 = [
+        0x28810006, 0x1420001B, 0x00000000, 0x24010006, 0x1081000C, 0x00000000,
+        0x24010007, 0x1081000C, 0x00000000, 0x24010008, 0x1081000C, 0x00000000,
+        0x24010009, 0x1081000C, 0x00000000, 0x1000000D, 0x00000000, 0x3C020166,
+        0x03E00008, 0x00000000, 0x3C020176, 0x03E00008, 0x00000000, 0x3C0201CF,
+        0x03E00008, 0x00000000, 0x3C0201DE, 0x03E00008, 0x00000000, 0x00041D00,
+        0x00431021, 0x03E00008, 0x00000000,
+    ]
+    # init descriptores slots 6..9 (contador/id/listo en manager+0x4c..+0x7b)
+    slot_stub_init = [
+        0x8F839E20, 0x3C010060, 0x00611821, 0x2408FFFF, 0xAC60004C, 0xAC680050,
+        0xAC600054, 0xAC600058, 0xAC68005C, 0xAC600060, 0xAC600064, 0xAC680068,
+        0xAC60006C, 0xAC600070, 0xAC680074, 0x03E00008, 0xAC600078,
+    ]
+    for i, st in enumerate((slot_stub_load, slot_stub_buf1, slot_stub_buf2, slot_stub_init)):
+        assert len(st) * 4 <= 0x100
+        put_va(VIDEO_SLOT_STUB_VA + i * 0x100, b"".join(struct.pack("<I", w) for w in st))
     print(f"tablas de video en PH1: extra={len(extra_buf)} B, frame_tbl={new_frame_table_va:#x}, "
           f"main_names={new_main_table_va:#x}, ps_names={new_ps_table_va:#x}, "
           f"total_videos={total_videos}, ps_total={new_ps_total}")
@@ -1900,6 +1953,88 @@ def main():
     patch_addr_pair(0x12F66C, 0x12F678, new_ps_table_va)
     #      limite de indices ps en el parser (antes 0x39 = 57)
     patch_imm16(0x12F3F4, new_ps_total)
+
+    # 5b4) cache de videos de fondo: 6 -> 10 slots (scripts MAX/MAX2).
+    #      Solo los 7 bucles de slots (slti con contador y avance +0xc).
+    #      0x1acbbc NO se toca: es el limite de la tabla de saltos del FSM.
+    for va, op in [
+        (0x1AC7FC, 0x0A), (0x1AC894, 0x0A), (0x1ACA8C, 0x0A),
+        (0x1ACCF4, 0x0A), (0x1ACD84, 0x0A), (0x1ACE34, 0x0A), (0x1ACFD4, 0x0A),
+    ]:
+        o = va_to_off(va)
+        w = struct.unpack_from("<I", elf, o)[0]
+        assert (w >> 26) == op and (w & 0xFFFF) == 6, (hex(va), hex(w))
+        struct.pack_into("<I", elf, o, (w & 0xFFFF0000) | 10)
+
+    #      Los descriptores de slots 6..9 ocupan manager+0x4c..+0x7b.
+    #      Para no pisar los campos reales del manager, se desplazan +0x30
+    #      los campos antiguos +0x4c/+0x50 (a1/a2) y +0x74..+0x9c (FSM,
+    #      contadores, structs): nuevos +0x7c/+0x80 y +0xa4..+0xcc.
+    shift_imm = {0x4C, 0x50} | set(range(0x74, 0x9D))
+    shifted = 0
+    for va in range(0x1AC700, 0x1AD350, 4):
+        o = va_to_off(va)
+        w = struct.unpack_from("<I", elf, o)[0]
+        op = w >> 26
+        rs = (w >> 21) & 31
+        imm = w & 0xFFFF
+        if op in (0x20, 0x21, 0x23, 0x24, 0x25, 0x28, 0x29, 0x2B) and rs == 1 and imm in shift_imm:
+            struct.pack_into("<I", elf, o, (w & 0xFFFF0000) | ((imm + 0x30) & 0xFFFF))
+            shifted += 1
+    assert shifted == 53, shifted
+    #      Construcciones ori con offset del manager y tamano devuelto.
+    for va, old, new in [
+        (0x1AC744, 0xA0, 0xD0),  # init 0x1ac730: v0 = 0x6000d0
+        (0x1AD12C, 0xA0, 0xD0),  # init 0x1ad100: v0 = 0x6000d0
+        (0x1AC90C, 0x6C, 0x9C),  # puntero struct B a 0x24e0e0
+        (0x1ACBAC, 0x84, 0xB4),  # dispatcher FSM lee estado +0xb4
+        (0x1ACEF4, 0x8C, 0xBC),  # flag +0x8c -> +0xbc
+        (0x1AD310, 0x54, 0x84),  # base struct A -> manager+0x84
+    ]:
+        o = va_to_off(va)
+        w = struct.unpack_from("<I", elf, o)[0]
+        assert (w >> 26) == 0x0D and (w & 0xFFFF) == old, (hex(va), hex(w))
+        struct.pack_into("<I", elf, o, (w & 0xFFFF0000) | new)
+
+    def set_jal(va, target):
+        struct.pack_into("<I", elf, va_to_off(va),
+                         0x0C000000 | ((target >> 2) & 0x03FFFFFF))
+
+    def patch_j_word(va, target):
+        struct.pack_into("<I", elf, va_to_off(va),
+                         0x08000000 | ((target >> 2) & 0x03FFFFFF))
+
+    # carga de FrameInfo al buffer del slot (slots 6..9 en buffers fijos)
+    assert struct.unpack_from("<I", elf, va_to_off(0x1AC8E0))[0] == 0x0C044A98
+    set_jal(0x1AC8E0, 0x6DF000)
+    assert struct.unpack_from("<I", elf, va_to_off(0x1ACF24))[0] == 0x00041500
+    set_jal(0x1ACF24, 0x6DF100)
+    assert struct.unpack_from("<I", elf, va_to_off(0x1ACF2C))[0] == 0x00622021
+    struct.pack_into("<I", elf, va_to_off(0x1ACF2C), 0x00402021)  # move a0,v0
+    assert struct.unpack_from("<I", elf, va_to_off(0x1AD01C))[0] == 0x00041D00
+    set_jal(0x1AD01C, 0x6DF200)
+    assert struct.unpack_from("<I", elf, va_to_off(0x1AD030))[0] == 0x00432021
+    struct.pack_into("<I", elf, va_to_off(0x1AD030), 0x00402021)  # move a0,v0
+    assert struct.unpack_from("<I", elf, va_to_off(0x1AD344))[0] == 0x03E00008
+    patch_j_word(0x1AD344, 0x6DF300)  # init slots 6..9 tras 0x1ad100
+    print(f"cache de videos: 10 slots (campos manager +0x30: {shifted} accesos; "
+          f"buffers extra 0x1660000/0x1760000/0x1cf0000/0x1de0000)")
+
+    # 5b5) Timeline de videos (prefetch) en 0x12f030:
+    #      el builder de EXTREME interpreta los comandos 0x55 de los scripts
+    #      MAX portados como bucles y expande el timeline (Cow Girl 55 en vez
+    #      de 23; Dive 91 en vez de 43), desincronizando los contadores de
+    #      slots respecto al VM del script, que los reproduce linealmente.
+    #      Se anula ese caso especial cambiando addiu v0,zero,5 (0x12f218)
+    #      por 16 (nunca coincide con un nibble 0..15). Los eventos se listan
+    #      linealmente, como los ejecuta el VM; 0x95 (fin) se sigue tratando
+    #      como terminador. Asi los slots se liberan por contador 0 y el
+    #      prefetch puede recargar clips en canciones con >10 videos unicos.
+    o = va_to_off(0x12F218)
+    w = struct.unpack_from("<I", elf, o)[0]
+    assert w == 0x24020005, hex(w)
+    struct.pack_into("<I", elf, o, 0x24020010)
+    print("timeline de videos: sin expansion de bucles 0x55 (lineal, como el VM)")
 
     # FUN_00158fa0 (constructor de la tabla de generos):
     #  - recorria solo los primeros 128 registros (0x80); con 189 canciones
