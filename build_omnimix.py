@@ -1881,7 +1881,7 @@ def main():
         assert (w >> 26) == 0x0F, hex(lui_va)
         struct.pack_into("<I", elf, o, (w & 0xFFFF0000) | hi)
         o = va_to_off(addiu_va); w = struct.unpack_from("<I", elf, o)[0]
-        assert (w >> 26) == 0x09, hex(addiu_va)
+        assert (w >> 26) in (0x09, 0x3F), hex(addiu_va)
         struct.pack_into("<I", elf, o, (w & 0xFFFF0000) | lo)
 
     def patch_lui_imm(va, imm):
